@@ -177,6 +177,7 @@ if (!r) return;
 profRecord = r;
 profPhotos = []; profDeleted = []; profShowId = false; profSource = ""; profIdNo = "";
 PROFILE_FIELDS.forEach(f => { document.getElementById(f).value = ""; });
+document.getElementById("pBirth").placeholder = r.team === "hoang" ? "例：820417" : "例：82/04/17";
 document.getElementById("pName").value = r.clientName || "";
 document.getElementById("pPlate").value = r.plateNumber || "";
 document.getElementById("profTitle").innerText = `${r.clientName || ""}｜${r.plateNumber || ""}｜${TEAM_LABELS[r.team] || ""}`;
@@ -189,7 +190,7 @@ const snap = await profilesCol.doc(id).get();
 if (snap.exists) {
 const d = snap.data();
 PROFILE_FIELDS.forEach(f => { if (d[f] !== undefined) document.getElementById(f).value = d[f]; });
-document.getElementById("pBirth").value = toRocDate(d.pBirth);
+document.getElementById("pBirth").value = fmtBirth(d.pBirth);
 document.getElementById("pMfg").value = toWesternDate(d.pMfg, true);
 profIdNo = d.pIdNo || ""; profSource = d.pSource || "";
 renderIdField(); renderSources();
@@ -243,6 +244,12 @@ const m = w.match(/^(\d{4})\/(\d{2})\/(\d{2})$/);
 return m ? `${parseInt(m[1], 10) - 1911}/${m[2]}/${m[3]}` : w;
 }
 
+// 阮氏秋恒的客戶群（hoang）生日不要「/」，直接顯示民國年月日（例：820417）；其他客戶群不變
+function fmtBirth(v) {
+const r = toRocDate(v);
+return (profRecord && profRecord.team === "hoang") ? r.replace(/\//g, "") : r;
+}
+
 async function handleProfileFiles(files) {
 const msg = document.getElementById("pAiMsg");
 for (const f of files) {
@@ -254,7 +261,7 @@ try {
 const p = await geminiJSON(PROFILE_AI_PROMPT, [forAi], 600);
 label = DOC_LABEL[p.docType] || "證件";
 const put = (id, v) => { v = String(v || "").trim(); if (v) document.getElementById(id).value = v; };
-put("pName", p.name); put("pBirth", toRocDate(p.birthday));
+put("pName", p.name); put("pBirth", fmtBirth(p.birthday));
 // 地址只採用身分證／居留證上的，行照的地址不帶入
 if (p.docType !== "license") put("pAddress", p.address);
 if (p.gender && /[男女]/.test(p.gender)) document.getElementById("pGender").value = p.gender.includes("男") ? "男" : "女";
@@ -287,7 +294,7 @@ const team = profRecord.team || currentTeam;
 if (profShowId) profIdNo = document.getElementById("pIdNo").value.trim().toUpperCase();
 const data = { team, recordId: profRecord.id, pIdNo: profIdNo, pSource: profSource, updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
 PROFILE_FIELDS.forEach(f => { data[f] = document.getElementById(f).value.trim(); });
-data.pBirth = toRocDate(data.pBirth);
+data.pBirth = fmtBirth(data.pBirth);
 data.pMfg = toWesternDate(data.pMfg, true);
 try {
 const ref = profilesCol.doc(profRecord.id);
