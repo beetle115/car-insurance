@@ -128,6 +128,7 @@ async function setupTeams(user) {
 await migrateUntagged();
 const teams = await detectTeams();
 if (!teams.length) { onSyncError(user)({ code: "permission-denied" }); return; }
+if (teams.includes("hoang")) migrateHoangBirth();
 let saved = null;
 try { saved = localStorage.getItem("CAR_TEAM"); } catch (e) {}
 const start = teams.includes(saved) ? saved : teams[0];

@@ -250,6 +250,18 @@ const r = toRocDate(v);
 return (profRecord && profRecord.team === "hoang") ? r.replace(/\//g, "") : r;
 }
 
+// 一次性整理：阮氏秋恒客戶群的舊生日紀錄把「/」拿掉（已整理過的不會再動）
+async function migrateHoangBirth() {
+try {
+const snap = await profilesCol.where("team", "==", "hoang").get();
+const todo = snap.docs.filter(d => String(d.data().pBirth || "").includes("/"));
+for (const d of todo) {
+await d.ref.update({ pBirth: toRocDate(d.data().pBirth).replace(/\//g, "") });
+}
+if (todo.length) showToast(`已整理 ${todo.length} 筆生日格式`);
+} catch (e) { /* 沒有權限就略過 */ }
+}
+
 async function handleProfileFiles(files) {
 const msg = document.getElementById("pAiMsg");
 for (const f of files) {
