@@ -15,7 +15,7 @@ nextDate = `${nextYear}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')
 document.getElementById("renewStartDate").value = nextDate;
 const feeVal = record.fee !== undefined ? record.fee : (record.premium !== undefined ? record.premium : "");
 document.getElementById("renewFee").value = feeVal;
-document.getElementById("renewNote").value = `${new Date().getFullYear()}續保完成`;
+document.getElementById("renewNote").value = `${new Date().getFullYear()}已繳費完成`;
 document.getElementById("renewModal").classList.add("active");
 }
 const closeRenewModal = () => document.getElementById("renewModal").classList.remove("active");
@@ -42,9 +42,9 @@ note: noteVal,
 renewedAt: firebase.firestore.FieldValue.serverTimestamp()
 });
 closeRenewModal();
-showToast("已成功完成續保並展延 1 年！");
+showToast("已成功完成已繳費並展延 1 年！");
 } catch (err) {
-alert("續保失敗: " + err.message);
+alert("已繳費失敗: " + err.message);
 }
 });
 function openEditModalById(id) {
