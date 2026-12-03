@@ -192,10 +192,27 @@ updateLightboxDisplay();
 });
 const closeLightbox = () => document.getElementById("lightboxModal").classList.remove("active");
 document.getElementById("lightboxCloseBtn").addEventListener("click", closeLightbox);
+// 原始圖在同一頁開啟（手機另開視窗會回不來）
 document.getElementById("lightboxOpenNewTabBtn").addEventListener("click", () => {
 if (!currentLightboxSrc) return;
-const w = window.open("");
-w.document.write(`<img src="${currentLightboxSrc}" style="max-width:100%;height:auto;display:block;margin:auto;">`);
+const view = document.createElement("div");
+view.style.cssText = "position:fixed;inset:0;z-index:100000;background:#000;display:flex;flex-direction:column;";
+const back = document.createElement("button");
+back.type = "button";
+back.textContent = "← 返回上一頁";
+back.style.cssText = "flex:none;padding:14px;padding-top:calc(14px + env(safe-area-inset-top));font-size:17px;font-weight:800;background:#fff;color:#111;border:0;cursor:pointer;";
+back.addEventListener("click", () => view.remove());
+const box = document.createElement("div");
+box.style.cssText = "flex:1;overflow:auto;-webkit-overflow-scrolling:touch;";
+const img = document.createElement("img");
+img.src = currentLightboxSrc;
+img.alt = "原始圖";
+img.style.cssText = "display:block;width:100%;height:auto;margin:auto;";
+let zoomed = false;
+img.addEventListener("click", () => { zoomed = !zoomed; img.style.width = zoomed ? "250%" : "100%"; });
+box.appendChild(img);
+view.append(back, box);
+document.body.appendChild(view);
 });
 document.getElementById("editPhotoGallery").addEventListener("click", (e) => {
 const delBtn = e.target.closest("button[data-delindex]");

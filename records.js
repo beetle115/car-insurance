@@ -323,7 +323,7 @@ return `
 <button type="button" class="btn-op btn-op-notice" data-action="copy" data-id="${r.id}">📋 通知</button>
 <button type="button" class="btn-op btn-op-profile" data-action="profile" data-id="${r.id}">資料卡<span class="prof-dot ${r.hasProfile ? 'on' : ''}"></span></button>
 <button type="button" class="btn-op btn-op-coverage" data-action="coverage" data-id="${r.id}">投保<span class="cov-cnt">${r.coverageCount || 0}</span></button>
-<button type="button" class="btn-op btn-op-renew" data-action="renew" data-id="${r.id}">續保</button>
+<button type="button" class="btn-op btn-op-renew" data-action="renew" data-id="${r.id}">已繳費</button>
 <button type="button" class="btn-op btn-op-edit" data-action="edit" data-id="${r.id}">編輯</button>
 <button type="button" class="btn-op btn-op-delete" data-action="delete" data-id="${r.id}">刪除</button>
 </div>
