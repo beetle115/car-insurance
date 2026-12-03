@@ -200,7 +200,7 @@ view.style.cssText = "position:fixed;inset:0;z-index:100000;background:#000;disp
 const back = document.createElement("button");
 back.type = "button";
 back.textContent = "← 返回上一頁";
-back.style.cssText = "flex:none;padding:14px;padding-top:calc(14px + env(safe-area-inset-top));font-size:17px;font-weight:800;background:#fff;color:#111;border:0;cursor:pointer;";
+back.style.cssText = "flex:none;padding:14px;padding-bottom:calc(14px + env(safe-area-inset-bottom));font-size:17px;font-weight:800;background:#fff;color:#111;border:0;cursor:pointer;";
 back.addEventListener("click", () => view.remove());
 const box = document.createElement("div");
 box.style.cssText = "flex:1;overflow:auto;-webkit-overflow-scrolling:touch;";
@@ -211,7 +211,7 @@ img.style.cssText = "display:block;width:100%;height:auto;margin:auto;";
 let zoomed = false;
 img.addEventListener("click", () => { zoomed = !zoomed; img.style.width = zoomed ? "250%" : "100%"; });
 box.appendChild(img);
-view.append(back, box);
+view.append(box, back);
 document.body.appendChild(view);
 });
 document.getElementById("editPhotoGallery").addEventListener("click", (e) => {
