@@ -1,12 +1,12 @@
 // 設定頁的「測試」按鈕：推一則測試通知到自己開了推播的裝置
-import { admin, vapid, push } from "./_shared.js";
+import { admin, vapid, push, verifyUser } from "./_shared.js";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") { res.status(405).json({ error: "POST only" }); return; }
   try {
-    const { db, auth } = admin();
+    const { db } = admin();
     const token = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
-    const user = await auth.verifyIdToken(token);
+    const user = await verifyUser(token);
     await vapid(db);
     const subs = await db.collection("pushSubs").where("uid", "==", user.uid).get();
     let sent = 0;

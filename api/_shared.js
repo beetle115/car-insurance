@@ -1,7 +1,6 @@
 // 後台共用：Firebase Admin、推播金鑰、到期計算（與前端 v2/lib.js 同規則）
 import { initializeApp, getApps, cert } from "firebase-admin/app";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
-import { getAuth } from "firebase-admin/auth";
 import { generateVAPIDKeys, setVapidDetails, sendNotification } from "web-push";
 
 export const OWNER = "beetle115.chen@gmail.com";
@@ -26,7 +25,22 @@ export function admin() {
     const txt = raw.trim().startsWith("{") ? raw : Buffer.from(raw, "base64").toString("utf8");
     initializeApp({ credential: cert(JSON.parse(txt)) });
   }
-  return { db: getFirestore(), auth: getAuth(), FieldValue };
+  return { db: getFirestore(), FieldValue };
+}
+
+// 驗證前端送來的 Firebase 登入憑證。
+// 不用 firebase-admin/auth：它依賴的 jwks-rsa 會 require() ESM 版的 jose，在 Vercel 上整個函式載入就崩潰。
+// 改用 Identity Toolkit 查詢（Google 會驗證憑證簽章與期限）。網頁版 API key 本來就是公開的。
+const WEB_API_KEY = "AIzaSyDSY6f7x1OojDowvM8mXhYofJtLBI0NiIM";
+export async function verifyUser(idToken) {
+  if (!idToken) { const e = new Error("沒有登入憑證"); e.code = "auth/missing"; throw e; }
+  const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${WEB_API_KEY}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken })
+  });
+  const j = await r.json().catch(() => ({}));
+  const u = j.users && j.users[0];
+  if (!r.ok || !u) { const e = new Error("登入憑證無效或已過期，請重新登入"); e.code = "auth/invalid"; throw e; }
+  return { uid: u.localId, email: u.email || "" };
 }
 
 // VAPID 金鑰：第一次用時自動產生，存在 secrets/vapid（前端規則讀不到）
