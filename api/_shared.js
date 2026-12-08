@@ -84,7 +84,13 @@ export function dueDate(r) {
   const s = r.startDate || r.expiryDate || "";
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "";
 }
-export function isPaid(r) { const d = dueDate(r); return !!(d && r.paidFor === d); }
+function addYear(iso) { const [y, m, d] = iso.split("-").map(Number); return `${y + 1}-${String(m).padStart(2, "0")}-${String(m === 2 && d === 29 ? 28 : d).padStart(2, "0")}`; }
+// 繳費後起保日自動 +1 年（paidFor = 上一期起保日）；離新一期 60 天內恢復提醒
+export function isPaid(r, today) {
+  const d = dueDate(r); if (!d || !r.paidFor) return false;
+  if (r.paidFor === d) return true;
+  return addYear(r.paidFor) === d && days(today || taipeiToday(), d) > 60;
+}
 export function daysLeft(r, today) { const d = dueDate(r); return d ? days(today, d) : null; }
 export function remindOf(r) { return Array.isArray(r.remind) && r.remind.length ? r.remind : [1]; }
 export function dueText(n) { return n === 0 ? "今天起保" : n === 1 ? "明天起保" : n < 0 ? `已過起保日 ${-n} 天` : `${n} 天後起保`; }

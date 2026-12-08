@@ -38,7 +38,7 @@ export default async function handler(req, res) {
       const hits = [];
       for (const t of wanted) {
         for (const r of await recordsOf(t)) {
-          if (isPaid(r)) continue;
+          if (r.deletedAt || isPaid(r, today)) continue;
           const n = daysLeft(r, today);
           if (n !== null && remind.includes(n)) hits.push({ r, n });
         }

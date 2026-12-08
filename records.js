@@ -190,10 +190,10 @@ openRenewModalById(id);
 } else if (action === "edit") {
 openEditModalById(id);
 } else if (action === "delete") {
-if (confirm("確認刪除這筆車險資料？")) {
+if (confirm("確認刪除這筆車險資料？\n（會先移到垃圾桶，30 天內可在新版「設定 › 垃圾桶」救回）")) {
 try {
-await recordsCol.doc(id).delete();
-showToast("已刪除該筆資料");
+await recordsCol.doc(id).update({ deletedAt: firebase.firestore.FieldValue.serverTimestamp(), deletedBy: (auth.currentUser || {}).email || "" });
+showToast("已移到垃圾桶");
 } catch (err) {
 alert("刪除失敗: " + err.message);
 }
@@ -213,7 +213,7 @@ function startRecordsSync(onError) {
 if (stopRecordsSync) return;
 stopRecordsSync = recordsCol.where("team", "==", currentTeam).onSnapshot((snap) => {
 allRecords = [];
-snap.forEach(d => allRecords.push({ id: d.id, ...d.data() }));
+snap.forEach(d => { const x = d.data(); if (!x.deletedAt) allRecords.push({ id: d.id, ...x }); });
 renderList();
 updateKpis();
 }, (err) => {
