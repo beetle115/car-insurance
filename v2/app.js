@@ -8,6 +8,7 @@ const S = {
 const isMobile = () => window.matchMedia("(max-width: 760px)").matches;
 function apiKey() { return S.sharedKey || localStorage.getItem("GEMINI_API_KEY") || ""; }
 function defaultRemind() { try { const v = JSON.parse(localStorage.getItem("CAR_DEFAULT_REMIND") || "null"); if (Array.isArray(v) && v.length) return v; } catch (e) {} return DEFAULT_REMIND; }
+setGlobalRemind(defaultRemind());
 function toast(msg) {
   const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t);
   setTimeout(() => t.remove(), 2600);
@@ -83,9 +84,8 @@ async function loadSharedKey() { try { const d = await db.doc("config/gemini").g
 async function loadPrefs() {
   try {
     const d = await db.collection("userPrefs").doc(S.user.uid).get();
-    if (d.exists && Array.isArray(d.data().defaultRemind) && d.data().defaultRemind.length) localStorage.setItem("CAR_DEFAULT_REMIND", JSON.stringify(d.data().defaultRemind));
+    if (d.exists && Array.isArray(d.data().defaultRemind) && d.data().defaultRemind.length) { localStorage.setItem("CAR_DEFAULT_REMIND", JSON.stringify(d.data().defaultRemind)); setGlobalRemind(d.data().defaultRemind); render(); }
   } catch (e) {}
-  if (FORM.mode === "manual" && !FORM.dirty) { FORM.remind = defaultRemind(); renderRemindLbl(); }
 }
 $("teamSelect").addEventListener("change", (e) => switchTeam(e.target.value));
 function switchTeam(t) {
@@ -147,7 +147,7 @@ function recRow(r, today) {
     <div class="mono c-plate">${escHtml(r.plateNumber || "-")}</div>
     <div class="fee c-fee">${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "-"}</div>
     <div class="c-due"><div class="due-line">${chip}${startTag}</div><div class="sub">${notified.replace(/^ · /, "")}</div></div>
-    <div class="rem">${BELL}${remindLabel(remindOf(r))}</div>
+    <div class="rem"></div>
     <div class="acts">
       <button type="button" class="btn2 btn-sm btn-notice" data-act="notice">複製通知</button>
       ${paidBtn(r, "data-act")}
@@ -220,7 +220,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------- 建檔表單（手動／AI 確認／編輯 共用） ----------
-const FORM = { mode: "manual", editId: null, item: null, matched: null, aiMode: "new", locked: false, remind: defaultRemind(), photos: [], coverage: null, dirty: false, touched: new Set() };
+const FORM = { mode: "manual", editId: null, item: null, matched: null, aiMode: "new", locked: false, photos: [], coverage: null, dirty: false, touched: new Set() };
 const F = { clientName: "fName", plateNumber: "fPlate", company: "fCompany", startDate: "fStart", fee: "fFee", vehicleType: "fType" };
 function setField(k, v) { $(F[k]).value = v == null ? "" : v; }
 function getForm() {
@@ -239,8 +239,6 @@ function setComp(st) { $("fHasComp").checked = !!st.has; $("fAligned").checked =
 $("fHasComp").addEventListener("change", () => { if ($("fHasComp").checked) $("fAligned").checked = true; renderComp(); });
 $("fAligned").addEventListener("change", renderComp);
 $("fCompStart").addEventListener("change", () => { const cs = $("fCompStart").value, vs = $("fStart").value; if (cs && vs) { $("fAligned").checked = cs === vs; renderComp(); } });
-function renderRemindLbl() { $("fRemindLbl").textContent = remindLabel(FORM.remind); }
-$("fRemindBtn").addEventListener("click", () => openRemind({ list: FORM.remind, title: "這筆的到期提醒", onSave: (l) => { FORM.remind = l; renderRemindLbl(); } }));
 $("entryForm").addEventListener("input", (e) => {
   FORM.dirty = true;
   const f = e.target.closest(".field[data-f]"); if (f) { FORM.touched.add(f.dataset.f); f.classList.remove("warn"); }
@@ -251,12 +249,12 @@ $("formCloseBtn").addEventListener("click", () => { showBuildSheet(false); });
 
 function resetForm() {
   FORM.mode = "manual"; FORM.editId = null; FORM.item = null; FORM.matched = null; FORM.aiMode = "new"; FORM.locked = false;
-  FORM.remind = defaultRemind(); FORM.photos = []; FORM.coverage = null; FORM.dirty = false; FORM.touched = new Set();
+  FORM.photos = []; FORM.coverage = null; FORM.dirty = false; FORM.touched = new Set();
   $("entryForm").reset(); setComp({ has: true, aligned: true }); markWarn(null);
   $("formTitle").textContent = "手動輸入"; $("modeSeg").classList.add("hidden"); $("formHint").classList.add("hidden");
   $("fCoverage").classList.add("hidden"); $("fPhotosWrap").classList.add("hidden");
   $("formCancelBtn").textContent = "清空"; $("formSaveBtn").textContent = isMobile() ? "儲存" : "儲存（Enter）"; $("formSaveBtn").disabled = false;
-  renderRemindLbl(); renderQueue();
+  renderQueue();
 }
 $("formCancelBtn").addEventListener("click", () => {
   if (FORM.mode === "ai" && FORM.item) { FORM.item.status = "skipped"; nextFromQueue(); return; }
@@ -302,7 +300,7 @@ $("entryForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const v = getForm();
   if (!v.clientName || !v.plateNumber || !v.startDate) { toast("姓名、車牌、起保日要填"); return; }
-  const data = { ...v, expiryDate: v.startDate, premium: v.fee, ...compFields($("fHasComp").checked, $("fAligned").checked, $("fCompStart").value), note: $("fNote").value.trim(), remind: FORM.remind };
+  const data = { ...v, expiryDate: v.startDate, premium: v.fee, ...compFields($("fHasComp").checked, $("fAligned").checked, $("fCompStart").value), note: $("fNote").value.trim() };
   $("formSaveBtn").disabled = true;
   try {
     if (FORM.mode === "edit") {
@@ -350,12 +348,12 @@ function editRecord(id) {
   const r = byId(id); if (!r) return;
   closeAll();
   resetForm();
-  FORM.mode = "edit"; FORM.editId = id; FORM.remind = remindOf(r); FORM.photos = [...photosOf(r)];
+  FORM.mode = "edit"; FORM.editId = id; FORM.photos = [...photosOf(r)];
   setField("clientName", r.clientName); setField("plateNumber", r.plateNumber); setField("company", r.company);
   setField("startDate", r.startDate || r.expiryDate); setField("fee", recordFee(r) || ""); $("fType").value = isCar(r) ? "汽車 🚗" : "機車 🛵";
   setComp(compState(r)); $("fNote").value = r.note || r.coverageDetails || "";
   $("formTitle").textContent = `編輯：${r.clientName || ""}`; $("formCancelBtn").textContent = "取消"; $("formSaveBtn").textContent = "更新儲存";
-  $("fPhotosWrap").classList.remove("hidden"); renderFormPhotos(); renderRemindLbl();
+  $("fPhotosWrap").classList.remove("hidden"); renderFormPhotos();
   if (isMobile()) showBuildSheet(true); else window.scrollTo({ top: 0, behavior: "smooth" });
 }
 function renderFormPhotos() {
@@ -455,9 +453,9 @@ $("aiQueue").addEventListener("click", (e) => {
 function loadItem(it) {
   if (!it) return;
   resetForm();
-  FORM.mode = "ai"; FORM.item = it; FORM.remind = defaultRemind(); FORM.coverage = it.coverage || null;
+  FORM.mode = "ai"; FORM.item = it; FORM.coverage = it.coverage || null;
   $("formCancelBtn").textContent = "略過"; $("formSaveBtn").textContent = isMobile() ? "確認存檔" : "確認存檔（Enter）";
-  renderItemState(); renderRemindLbl();
+  renderItemState();
   if (it.status === "done") applyParsed(it);
   renderQueue();
   if (isMobile()) showBuildSheet(true);
@@ -486,7 +484,7 @@ function applyParsed(it) {
   markWarn(it.warn);
   FORM.coverage = it.coverage || FORM.coverage; renderCoverage();
   renderItemState(); refreshMatch();
-  if (FORM.aiMode === "old" && FORM.matched) { $("fPlate").value = FORM.matched.plateNumber; FORM.remind = remindOf(FORM.matched); renderRemindLbl(); }
+  if (FORM.aiMode === "old" && FORM.matched) { $("fPlate").value = FORM.matched.plateNumber; }
   const warnN = it.warn.size;
   $("formTitle").textContent += warnN ? `（${warnN} 個欄位請看一眼）` : "";
 }
@@ -521,12 +519,11 @@ function renderDrawerHead() {
   const r = byId(DR.id), n = daysLeft(r), el = DR.L.el.querySelector("#drHead");
   const chip = n === null ? "" : isPaid(r) ? '<span class="chip chip-green">✓ 已繳費</span>' : `<span class="chip ${n < 0 ? "chip-red" : n <= 7 ? "chip-orange" : "chip-blue"}">${dueLabel(n)}</span>`;
   el.innerHTML = `<div class="drawer-title"><div><h2>${escHtml(r.clientName || "（無姓名）")} <span class="mono" style="font-size:16px;color:#cbd5e1">${escHtml(r.plateNumber || "")}</span></h2>
-    <div class="muted" style="font-size:13px;margin-top:4px">${isCar(r) ? "汽車" : "機車"} · ${escHtml(r.company || "-")} · ${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "保費未填"} · 起保 ${fmtYMD(dueDate(r))} ${chip}<br>${BELL} 提醒：${remindLabel(remindOf(r))}</div></div>
+    <div class="muted" style="font-size:13px;margin-top:4px">${isCar(r) ? "汽車" : "機車"} · ${escHtml(r.company || "-")} · ${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "保費未填"} · 起保 ${fmtYMD(dueDate(r))} ${chip}</div></div>
     <button type="button" class="x-btn" data-close aria-label="關閉">×</button></div>
     <div class="drawer-acts">
       <button type="button" class="btn2 btn-sm btn-notice" data-d="notice">複製通知</button>
       ${paidBtn(r, "data-d")}
-      <button type="button" class="btn2 btn-sm" data-d="remind">${BELL} 提醒設定</button>
       <button type="button" class="btn2 btn-sm" data-d="edit">編輯</button>
       <button type="button" class="btn2 btn-sm btn-ghost-red" data-d="delete">刪除</button></div>`;
   el.querySelector("[data-close]").addEventListener("click", () => closeLayer(DR.L));
@@ -534,7 +531,6 @@ function renderDrawerHead() {
     const a = b.dataset.d, id = DR.id;
     if (a === "notice") openNotice(id); else if (a === "renew") openRenew(id); else if (a === "edit") editRecord(id);
     else if (a === "delete") deleteRecord(id);
-    else if (a === "remind") openRemind({ list: remindOf(byId(id)), title: "到期提醒", sub: `${byId(id).clientName || ""} · 起保 ${fmtYMD(dueDate(byId(id)))}`, onSave: async (l) => { try { await recordsCol.doc(id).update({ remind: l }); toast("提醒已更新"); } catch (e) { alert("儲存失敗：" + e.message); } } });
   }));
 }
 function renderDrawerBody() {
@@ -697,7 +693,6 @@ function tabLog(body, r) {
     <label>最近一次通知<span class="muted">${t(r.notifiedAt)}${notifiedThisTerm(r) ? "（這期已通知）" : ""}</span></label>
     <label>起保日<span class="muted">${fmtYMD(r.startDate) || "—"}</span></label>
     <label>起保日<span class="muted">${fmtYMD(dueDate(r)) || "—"}</span></label>
-    <label>到期提醒<span class="muted">${remindLabel(remindOf(r))}</span></label>
     <label>客戶群<span class="muted">${TEAM_LABELS[r.team] || r.team || "—"}</span></label></div>
     <div class="sec">備註</div><div style="font-size:14px;color:#cbd5e1;white-space:pre-wrap">${escHtml(r.note || r.coverageDetails || "（沒有備註）")}</div>`;
 }
@@ -770,8 +765,7 @@ function openRemind({ list, title, sub, onSave }) {
   const L = openLayer("modal", `${head(title || "到期提醒", sub || "")}
     <div class="check-list" id="rmList"></div>
     <div class="row" style="align-items:flex-end"><label class="field" style="flex:1"><span>自訂：提前</span><span class="row"><input class="inp" type="number" min="0" max="365" id="rmN" style="width:80px" placeholder="10"><select class="inp" id="rmU" style="width:90px"><option value="1">天</option><option value="7">週</option><option value="30">個月</option></select></span></label><button type="button" class="btn2" id="rmAdd">加入</button></div>
-    <div class="muted" style="font-size:12px;line-height:1.6">可以勾選多個，例如「前 1 週」加「前 1 天」。每天早上 9 點左右推播到你和助理有開推播的手機。</div>
-    <label class="row" style="font-size:14px;color:#cbd5e1"><input type="checkbox" id="rmDef">設為新客戶的預設</label>
+    <div class="muted" style="font-size:12px;line-height:1.6">套用到所有客戶。可以勾選多個，例如「前 1 週」加「前 1 天」，在起保日前的那幾天早上 9 點左右推播。</div>
     <div class="modal-acts"><button type="button" class="btn2" data-close>取消</button><button type="button" class="btn" id="rmOk">完成</button></div>`);
   const draw = () => {
     const opts = new Map(REMIND_OPTIONS); [...sel].forEach(n => { if (!opts.has(n)) opts.set(n, remindLabel([n])); });
@@ -783,10 +777,6 @@ function openRemind({ list, title, sub, onSave }) {
   L.el.querySelector("#rmOk").addEventListener("click", async () => {
     const l = [...sel].sort((a, b) => b - a);
     if (!l.length) { toast("至少要選一個提醒時間"); return; }
-    if (L.el.querySelector("#rmDef").checked) {
-      localStorage.setItem("CAR_DEFAULT_REMIND", JSON.stringify(l));
-      try { await db.collection("userPrefs").doc(S.user.uid).set({ email: S.user.email, defaultRemind: l, updatedAt: FV.serverTimestamp() }, { merge: true }); } catch (e) {}
-    }
     closeLayer(L); onSave && onSave(l);
   });
 }
@@ -866,7 +856,7 @@ async function openSettings(focus) {
     <div>
       ${S.teams.length > 1 ? `<div class="set-row"><span>目前客戶群</span><select class="inp" id="stTeam" style="width:200px">${S.teams.map(t => `<option value="${t}" ${t === S.team ? "selected" : ""}>${TEAM_LABELS[t]}</option>`).join("")}</select></div>` : ""}
       <div class="set-row"><span>介面版本</span><span class="row"><button type="button" class="btn btn-sm">新版</button><button type="button" class="btn2 btn-sm" id="stOld">切回舊版</button></span></div>
-      <div class="set-row"><span>新客戶預設提醒</span><button type="button" class="btn2 btn-sm" id="stRemind">${remindLabel(defaultRemind())} ›</button></div>
+      <div class="set-row"><span>提醒時間（所有客戶）</span><button type="button" class="btn2 btn-sm" id="stRemind">${remindLabel(defaultRemind())} ›</button></div>
       <div class="set-row" id="stPushRow"><span>手機推播<div class="muted" style="font-size:12px" id="stPushTxt">檢查中…</div></span><span class="row"><button type="button" class="btn2 btn-sm" id="stPushTest">測試</button><button type="button" class="btn btn-sm" id="stPush">開啟推播</button></span></div>
       ${S.teams.length > 1 ? `<div class="set-row"><span>要收到哪些客戶群的推播</span><span class="row" style="flex-wrap:wrap" id="stPushTeams">${S.teams.map(t => `<label class="row" style="font-size:13px"><input type="checkbox" value="${t}" ${ptDefault.includes(t) ? "checked" : ""}>${TEAM_LABELS[t]}</label>`).join("")}</span></div>` : ""}
       <div class="set-row"><span>推估收入比例</span><span class="row"><input class="inp" type="number" id="stRate" value="${S.rate}" style="width:80px;text-align:center">%</span></div>
@@ -878,10 +868,9 @@ async function openSettings(focus) {
   q("stLogout").addEventListener("click", async () => { if (await confirmBox("登出", "確定要登出嗎？", "登出")) { closeLayer(L); auth.signOut(); } });
   if (q("stTeam")) q("stTeam").addEventListener("change", (e) => switchTeam(e.target.value));
   q("stOld").addEventListener("click", () => { closeLayer(L); openSwitchBack(); });
-  q("stRemind").addEventListener("click", () => openRemind({ list: defaultRemind(), title: "新客戶預設提醒", onSave: async (l) => {
-    localStorage.setItem("CAR_DEFAULT_REMIND", JSON.stringify(l)); q("stRemind").textContent = remindLabel(l) + " ›";
+  q("stRemind").addEventListener("click", () => openRemind({ list: defaultRemind(), title: "提醒時間", sub: "所有客戶統一", onSave: async (l) => {
+    localStorage.setItem("CAR_DEFAULT_REMIND", JSON.stringify(l)); setGlobalRemind(l); render(); q("stRemind").textContent = remindLabel(l) + " ›";
     try { await db.collection("userPrefs").doc(S.user.uid).set({ email: S.user.email, defaultRemind: l, updatedAt: FV.serverTimestamp() }, { merge: true }); } catch (e) {}
-    if (FORM.mode === "manual" && !FORM.dirty) { FORM.remind = l; renderRemindLbl(); }
   } }));
   const wanted = () => q("stPushTeams") ? [...q("stPushTeams").querySelectorAll("input:checked")].map(i => i.value) : S.teams.slice();
   const refreshPush = async () => { const s = await pushStatus(); q("stPushTxt").textContent = s.text; q("stPush").textContent = s.on ? "關閉推播" : "開啟推播"; q("stPush").dataset.on = s.on ? "1" : ""; q("stPush").disabled = !s.ok; q("stPushTest").disabled = !s.on; };

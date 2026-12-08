@@ -75,7 +75,10 @@ function dueLabel(n) {
   if (n === 1) return "明天起保";
   return `剩 ${n} 天`;
 }
-function remindOf(r) { return Array.isArray(r.remind) && r.remind.length ? r.remind : DEFAULT_REMIND; }
+// 提醒時間統一設定（每個人在「設定」裡設一次，套用到所有客戶）
+let GLOBAL_REMIND = DEFAULT_REMIND;
+function setGlobalRemind(l) { GLOBAL_REMIND = Array.isArray(l) && l.length ? l : DEFAULT_REMIND; }
+function remindOf() { return GLOBAL_REMIND; }
 function remindLabel(list) {
   const s = [...list].sort((a, b) => b - a).map(n => n === 0 ? "當天" : n % 30 === 0 ? `前 ${n / 30} 個月` : n % 7 === 0 ? `前 ${n / 7} 週` : `前 ${n} 天`);
   return s.join("、");
