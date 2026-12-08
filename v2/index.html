@@ -11,18 +11,17 @@
 <link rel="manifest" href="/v2/manifest.json">
 <link rel="apple-touch-icon" href="/v2/icon-192.png">
 <link rel="icon" href="/v2/icon-192.png">
-<link rel="stylesheet" href="/v2/app.css?v=1">
+<link rel="stylesheet" href="/v2/app.css?v=2">
 </head>
 <body>
 <div class="wrap" id="app">
 
 <!-- 頂列 -->
 <div class="topbar">
-  <div class="mob-only" style="flex:1;min-width:0">
-    <div class="muted" style="font-size:12px" id="todayDate"></div>
-    <div class="today-line" id="todayLine">今天要處理 0 件</div>
+  <div class="today-box">
+    <div class="today-date" id="todayDate"></div>
+    <h1 class="today-line" id="todayLine">今天要處理 0 件</h1>
   </div>
-  <div class="brand desk-only">車險追蹤</div>
   <select id="teamSelect" class="team-sel hidden" aria-label="切換客戶群"></select>
   <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input type="search" id="searchInput" placeholder="搜尋車牌、姓名、公司（按 / 快速搜尋）" aria-label="搜尋" autocomplete="off"></label>
@@ -37,7 +36,7 @@
 <!-- 建檔區：左 AI 拍照、右 表單 -->
 <div class="build" id="build">
   <div class="ai-card">
-    <div class="ai-head"><b>AI 拍照建檔</b><span id="aiStat">讀完直接帶入右邊表單，可一次選多張</span></div>
+    <div class="ai-head"><b>AI 拍照建檔</b><span id="aiStat">讀完直接帶入下方表單，可一次選多張</span></div>
     <div class="drop" id="dropZone">
       <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#e0e7ff" stroke-width="1.6" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
       <div>把保單照片拖進來、貼上（Ctrl+V），或</div>
@@ -81,21 +80,24 @@
   </form>
 </div>
 
-<!-- 數字卡 -->
-<div class="tiles">
-  <button type="button" class="tile red" data-filter="overdue"><div class="t">過起保日未繳</div><div class="v" id="kOverdue">0</div></button>
-  <button type="button" class="tile orange" data-filter="week"><div class="t">7 天內起保</div><div class="v" id="kWeek">0</div></button>
-  <button type="button" class="tile" data-filter="month30"><div class="t">30 天內起保</div><div class="v" id="kMonth">0</div></button>
-  <div class="tile income"><div class="t">推估收入（保費 × <span id="kRate">15</span>%）· 共 <span id="kTotal">0</span> 件</div><div class="v green" id="kIncome">NT$ 0</div></div>
-</div>
+<!-- 急迫度：一條比例色條＋數字，點一下篩選 -->
+<section class="ubar" aria-label="急迫度">
+  <div class="utrack" id="uTrack"><i class="u-red"></i><i class="u-amber"></i><i class="u-indigo"></i><i class="u-rest"></i></div>
+  <div class="ulegend">
+    <button type="button" class="tile" data-filter="overdue"><b class="num c-red" id="kOverdue">0</b><span>過起保日未繳</span></button>
+    <button type="button" class="tile" data-filter="week"><b class="num c-amber" id="kWeek">0</b><span>7 天內起保</span></button>
+    <button type="button" class="tile" data-filter="month30"><b class="num c-indigo" id="kMonth">0</b><span>30 天內起保</span></button>
+    <div class="tile all"><b class="num" id="kTotal">0</b><span>全部客戶<span class="inc"> · 推估 <span id="kIncome">NT$ 0</span>（<span id="kRate">15</span>%）</span></span></div>
+  </div>
+</section>
 
 <!-- 清單 -->
 <div class="card list-card">
   <div class="list-bar">
     <button type="button" class="pill on" data-view="urgency">依急迫度</button>
     <button type="button" class="pill" data-view="month">依月份</button>
-    <button type="button" class="pill" data-veh="moto">只看機車</button>
-    <button type="button" class="pill" data-veh="car">只看汽車</button>
+    <button type="button" class="pill" data-veh="moto">機車</button>
+    <button type="button" class="pill" data-veh="car">汽車</button>
     <span style="flex:1"></span>
     <span class="muted desk-only" style="font-size:13px" id="filterNote"></span>
   </div>
@@ -131,8 +133,8 @@
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
-<script src="/v2/lib.js?v=1"></script>
+<script src="/v2/lib.js?v=2"></script>
 <script src="/ui-switch.js?v=1"></script>
-<script src="/v2/app.js?v=1"></script>
+<script src="/v2/app.js?v=2"></script>
 </body>
 </html>

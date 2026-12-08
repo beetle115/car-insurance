@@ -121,12 +121,14 @@ function render() {
   const all = S.records;
   let ov = 0, wk = 0, mo = 0;
   all.forEach(r => { if (isPaid(r)) return; const n = daysLeft(r, today); if (n === null) return; if (n < 0 && n >= -60) ov++; else if (n >= 0 && n <= 7) wk++; if (n >= 0 && n <= 30) mo++; });
-  $("kOverdue").textContent = ov + " 件"; $("kWeek").textContent = wk + " 件"; $("kMonth").textContent = mo + " 件";
+  $("kOverdue").textContent = ov; $("kWeek").textContent = wk; $("kMonth").textContent = mo;
+  const tr = $("uTrack").children, rest = Math.max(all.length - ov - mo, 0), tot = Math.max(all.length, 1);
+  [ov, wk, Math.max(mo - wk, 0), rest].forEach((v, i) => { tr[i].style.flexGrow = v / tot; tr[i].style.display = v ? "" : "none"; });
   $("kTotal").textContent = all.length; $("kRate").textContent = S.rate;
   $("kIncome").textContent = "NT$ " + Math.round(all.reduce((t, r) => t + recordFee(r), 0) * S.rate / 100).toLocaleString();
   const d = new Date();
   $("todayDate").textContent = `${d.getMonth() + 1} 月 ${d.getDate()} 日 星期${"日一二三四五六"[d.getDay()]}`;
-  $("todayLine").textContent = `今天要處理 ${ov + wk} 件`;
+  $("todayLine").innerHTML = `今天要處理<span class="num">${ov + wk}</span>件`;
   const alerting = all.filter(r => isAlerting(r, today) && !notifiedThisTerm(r)).length;
   $("alertsBadge").textContent = alerting; $("alertsBadge").classList.toggle("hidden", !alerting);
   document.querySelectorAll(".tile[data-filter]").forEach(t => t.classList.toggle("on", t.dataset.filter === S.tile));
@@ -135,24 +137,52 @@ function render() {
   $("filterNote").textContent = S.tile ? "已篩選（再點一次數字卡取消）" : `共 ${all.length} 筆`;
   renderList();
 }
+const ICON = {
+  msg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+  cam: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  doc: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M10 12h5M10 16h5"/></svg>',
+  chk: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l4 4 10-10"/></svg>'
+};
 function recRow(r, today) {
   const n = daysLeft(r, today), due = dueDate(r), paid = isPaid(r);
-  const chip = n === null ? '<span class="chip chip-gray">沒有日期</span>' : paid ? "" : `<span class="chip ${n < 0 ? "chip-red" : n <= 7 ? "chip-orange" : n <= 30 ? "chip-blue" : "chip-gray"}">${dueLabel(n)}</span>`;
-  const startTag = due ? `<span class="start-tag">起保 ${fmtMD(due)}</span>` : "";
-  const notified = notifiedThisTerm(r) ? ` · 已通知 ${r.notifiedAt && r.notifiedAt.toDate ? fmtMD(isoOf(r.notifiedAt.toDate())) : ""}` : "";
+  const u = paid ? "var(--green)" : n === null ? "var(--calm)" : n < 0 ? "var(--red)" : n <= 7 ? "var(--amber)" : n <= 30 ? "var(--indigo)" : "var(--calm)";
+  let status;
+  if (paid) status = "已繳費";
+  else if (n === null) status = "沒有日期";
+  else if (n < 0) status = `過起保<span class="num">${-n}</span>天`;
+  else if (n === 0) status = "今天起保";
+  else if (n === 1) status = "明天起保";
+  else status = `剩<span class="num">${n}</span>天`;
   const cs = compState(r);
-  const compTag = !cs.has ? " · 未含強" : !cs.aligned ? " · 強未切齊" : "";
-  return `<div class="rec" data-id="${r.id}">
-    <div><div class="name">${escHtml(r.clientName || "（無姓名）")}</div><div class="sub">${isCar(r) ? "汽車" : "機車"} · ${escHtml(r.company || "-")}${compTag}<span class="mob-inline"> · ${escHtml(r.plateNumber || "")}</span></div></div>
-    <div class="mono c-plate">${escHtml(r.plateNumber || "-")}</div>
-    <div class="fee c-fee">${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "-"}</div>
-    <div class="c-due"><div class="due-line">${chip}${startTag}</div><div class="sub">${notified.replace(/^ · /, "")}</div></div>
-    <div class="rem"></div>
+  const warn = !cs.has ? '<span class="warn">未含強</span>' : !cs.aligned ? '<span class="warn">強未切齊</span>' : "";
+  const notified = notifiedThisTerm(r) ? `<span class="nt">已通知</span>` : "";
+  const ph = photosOf(r).length, cov = r.coverageCount || coverageCount(r.coverage);
+  return `<article class="rec" data-id="${r.id}" style="--u:${u}">
+    <div class="r1"><span class="name">${escHtml(r.clientName || "（無姓名）")}</span>${r.plateNumber ? `<span class="plate">${escHtml(r.plateNumber)}</span>` : ""}${warn}<span class="status">${status}</span></div>
+    <div class="r2"><span>${isCar(r) ? "汽車" : "機車"}</span><span>${escHtml(r.company || "-")}</span><span>起保 <span class="d">${fmtYMD(due) || "—"}</span></span>${notified}</div>
     <div class="acts">
-      <button type="button" class="btn2 btn-sm btn-notice" data-act="notice">複製通知</button>
-      ${paidBtn(r, "data-act")}
-      <button type="button" class="btn2 btn-sm more" data-act="open" aria-label="更多：資料卡、投保、照片、編輯、刪除"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
-    </div></div>`;
+      <button type="button" class="a-notice" data-act="notice">${ICON.msg}通知</button>
+      <button type="button" data-act="photos">${ICON.cam}照片${ph ? ` <span class="c">${ph}</span>` : ""}</button>
+      ${paid ? `<button type="button" class="a-paid" data-act="renew" aria-pressed="true">${ICON.chk}已繳費</button>` : `<button type="button" data-act="renew" aria-pressed="false">繳費</button>`}
+      <button type="button" data-act="coverage">${ICON.doc}內容${cov ? ` <span class="c">${cov}</span>` : ""}</button>
+      <button type="button" class="a-more" data-act="more" aria-label="更多：資料卡、編輯、紀錄、刪除"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>
+    </div></article>`;
+}
+function openMoreMenu(btn, id) {
+  document.querySelectorAll(".more-menu").forEach(m => m.remove());
+  const m = document.createElement("div"); m.className = "more-menu";
+  m.innerHTML = `<button type="button" data-m="profile">資料卡</button><button type="button" data-m="edit">編輯</button><button type="button" data-m="log">紀錄</button><button type="button" data-m="delete" class="danger">刪除</button>`;
+  document.body.appendChild(m);
+  const rc = btn.getBoundingClientRect();
+  m.style.top = Math.min(rc.bottom + 6, innerHeight - m.offsetHeight - 10) + "px";
+  m.style.left = Math.max(10, Math.min(rc.right - m.offsetWidth, innerWidth - m.offsetWidth - 10)) + "px";
+  const off = (e) => { if (!m.contains(e.target)) { m.remove(); document.removeEventListener("click", off, true); } };
+  setTimeout(() => document.addEventListener("click", off, true), 0);
+  m.addEventListener("click", (e) => {
+    const k = (e.target.closest("[data-m]") || {}).dataset?.m; if (!k) return;
+    m.remove(); document.removeEventListener("click", off, true);
+    if (k === "edit") editRecord(id); else if (k === "delete") deleteRecord(id); else openDrawer(id, k);
+  });
 }
 function paidBtn(r, attr) {
   return isPaid(r) ? `<button type="button" class="btn btn-sm btn-green" ${attr}="renew" aria-pressed="true">✓ 已繳費</button>`
@@ -175,7 +205,7 @@ function renderList() {
       const open = S.openMonths.has(m);
       const inc = Math.round(g.reduce((t, r) => t + recordFee(r), 0) * S.rate / 100);
       html += `<button type="button" class="month-h" data-month="${m}"><span class="row" style="gap:10px"><b>${m} 月</b><span class="chip chip-gray">${g.length} 筆</span>${g.length ? `<span style="font-size:13px;color:#34d399">推估收入 NT$ ${inc.toLocaleString()}</span>` : ""}</span><span class="muted">${open ? "▲" : "▼"}</span></button>`;
-      if (open) html += g.map(r => recRow(r, today)).join("");
+      if (open && g.length) html += `<div class="rgroup">${g.map(r => recRow(r, today)).join("")}</div>`;
     }
   } else {
     const order = [["overdue", "已過起保日未繳"], ["week", "這週要處理（7 天內）"], ["month", "30 天內"], ["later", "之後"], ["lost", "過起保日超過 60 天（可能已沒續保）"], ["paid", "已繳費"], ["nodate", "沒有日期"]];
@@ -191,7 +221,7 @@ function renderList() {
       const limit = k === "later" && !S.search ? 30 : Infinity;
       html += `<div class="grp-title ${k}"><span>${label} · ${g.length} 件</span><button type="button" class="grp-toggle" data-grp="${k}">${open ? "收合" : "展開"}</button></div>`;
       if (open) {
-        html += g.slice(0, limit).map(r => recRow(r, today)).join("");
+        html += `<div class="rgroup">${g.slice(0, limit).map(r => recRow(r, today)).join("")}</div>`;
         if (g.length > limit) html += `<div class="more-row">還有 ${g.length - limit} 件，用搜尋或「依月份」查看</div>`;
       }
     });
@@ -207,6 +237,8 @@ $("list").addEventListener("click", (e) => {
   const id = row.dataset.id, act = (e.target.closest("[data-act]") || {}).dataset?.act;
   if (act === "notice") openNotice(id);
   else if (act === "renew") openRenew(id);
+  else if (act === "photos" || act === "coverage") openDrawer(id, act);
+  else if (act === "more") openMoreMenu(e.target.closest("[data-act]"), id);
   else openDrawer(id);
 });
 document.querySelectorAll(".tile[data-filter]").forEach(t => t.addEventListener("click", () => { S.tile = S.tile === t.dataset.filter ? "" : t.dataset.filter; S.view = "urgency"; render(); }));
@@ -668,7 +700,7 @@ function tabCoverage(body, r) {
 function tabPhotos(body, r) {
   let list = [...photosOf(r)];
   const draw = () => {
-    body.innerHTML = `<div class="sec">保單照片（點開放大）</div><div class="photos">${list.map((p, i) => `<div class="thumb" style="width:110px;height:140px"><img src="${p}" data-i="${i}" alt="保單照片 ${i + 1}"><button type="button" class="del" data-del="${i}" aria-label="刪除">×</button></div>`).join("")}<button type="button" class="add-thumb" style="width:110px;height:140px" id="phAdd">＋ 新增</button></div>
+    body.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center"><div class="sec">保單照片（點開放大）</div>${list.length ? `<button type="button" class="btn btn-sm" id="phDownload">下載全部（${list.length} 張）</button>` : ""}</div><div class="photos">${list.map((p, i) => `<div class="thumb" style="width:110px;height:140px"><img src="${p}" data-i="${i}" alt="保單照片 ${i + 1}"><button type="button" class="del" data-del="${i}" aria-label="刪除">×</button></div>`).join("")}<button type="button" class="add-thumb" style="width:110px;height:140px" id="phAdd">＋ 新增</button></div>
       <div class="muted" style="font-size:12px">一筆資料最多約 1MB，照片太多時存檔會自動移除最舊的。</div>
       <div class="modal-acts"><button type="button" class="btn" id="phSave">儲存照片</button></div>`;
   };
@@ -676,6 +708,7 @@ function tabPhotos(body, r) {
   body.onclick = async (e) => {
     const d = e.target.closest("[data-del]"); if (d) { list.splice(Number(d.dataset.del), 1); draw(); return; }
     const img = e.target.closest("img[data-i]"); if (img) { openLightbox(list, Number(img.dataset.i)); return; }
+    if (e.target.closest("#phDownload")) { downloadPhotos(list, `${r.plateNumber || r.clientName || "保單"}`); return; }
     if (e.target.closest("#phAdd")) pickPhotos((l) => { list.push(...l); draw(); });
     if (e.target.closest("#phSave")) {
       const cur = byId(r.id) || r;
@@ -683,6 +716,25 @@ function tabPhotos(body, r) {
       try { await recordsCol.doc(r.id).update({ photos: list }); toast("照片已儲存"); draw(); } catch (err) { alert("儲存失敗：" + err.message); }
     }
   };
+}
+// 下載全部照片：手機用分享表單（可選「儲存 N 張影像」存進相簿），電腦直接下載檔案
+async function downloadPhotos(list, base) {
+  const name = String(base).replace(/[\\/:*?"<>|\s]+/g, "-");
+  const files = await Promise.all(list.map(async (src, i) => {
+    const blob = await (await fetch(src)).blob();
+    const ext = (blob.type.split("/")[1] || "jpg").replace("jpeg", "jpg");
+    return new File([blob], `${name}-${i + 1}.${ext}`, { type: blob.type || "image/jpeg" });
+  }));
+  if (navigator.canShare && navigator.canShare({ files }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
+    try { await navigator.share({ files }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  for (const f of files) {
+    const url = URL.createObjectURL(f), a = document.createElement("a");
+    a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    await new Promise(res => setTimeout(res, 250));
+  }
+  toast(`已下載 ${files.length} 張照片`);
 }
 function tabLog(body, r) {
   const t = (x) => x && x.toDate ? x.toDate().toLocaleString("zh-TW", { hour12: false }) : "—";
