@@ -22,7 +22,7 @@ const PEOPLE = {
 };
 const NOTICE_LANG = { hoang: "vi" };
 const DEFAULT_REMIND = [1];            // 預設：到期前 1 天
-const REMIND_OPTIONS = [[0, "到期當天"], [1, "前 1 天"], [3, "前 3 天"], [7, "前 1 週"], [14, "前 2 週"], [30, "前 1 個月"]];
+const REMIND_OPTIONS = [[0, "起保當天"], [1, "前 1 天"], [3, "前 3 天"], [7, "前 1 週"], [14, "前 2 週"], [30, "前 1 個月"]];
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 const escHtml = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -55,13 +55,10 @@ function cleanDate(dStr) {
   return "";
 }
 
-// 到期日：有獨立的到期日（例如 2 年期）就用它，否則＝起保日＋1 年
-function dueDate(r) {
-  const s = r.startDate || r.expiryDate || "";
-  if (!s) return "";
-  if (r.expiryDate && r.startDate && r.expiryDate > r.startDate) return r.expiryDate;
-  return addYearsIso(s, 1);
-}
+// 倒數以「起保日」為準：先登記續保通知單，客戶繳費後保期才正式啟動
+function dueDate(r) { return r.startDate || r.expiryDate || ""; }
+// 這一期（這個起保日）是否已繳費
+function isPaid(r) { const d = dueDate(r); return !!(d && r.paidFor === d); }
 function daysLeft(r, today) { const d = dueDate(r); return d ? daysBetween(today || todayIso(), d) : null; }
 function urgencyGroup(n) {
   if (n === null) return "nodate";
@@ -74,8 +71,8 @@ function urgencyGroup(n) {
 function dueLabel(n) {
   if (n === null) return "沒有日期";
   if (n < 0) return `已過期 ${-n} 天`;
-  if (n === 0) return "今天到期";
-  if (n === 1) return "明天到期";
+  if (n === 0) return "今天起保";
+  if (n === 1) return "明天起保";
   return `剩 ${n} 天`;
 }
 function remindOf(r) { return Array.isArray(r.remind) && r.remind.length ? r.remind : DEFAULT_REMIND; }
@@ -90,6 +87,7 @@ function triggeredToday(r, today) {
   return remindOf(r).includes(n);
 }
 function isAlerting(r, today) {
+  if (isPaid(r)) return false;
   const n = daysLeft(r, today);
   if (n === null || n < -30) return false;
   return n <= Math.max(...remindOf(r));

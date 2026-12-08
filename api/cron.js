@@ -1,5 +1,5 @@
 // 每天早上（台灣時間 9 點左右）由 Vercel Cron 呼叫：依每筆的提醒設定推播
-import { admin, vapid, push, teamsOf, taipeiToday, daysLeft, remindOf, dueText } from "./_shared.js";
+import { admin, vapid, push, teamsOf, taipeiToday, daysLeft, remindOf, dueText, isPaid } from "./_shared.js";
 
 export default async function handler(req, res) {
   const secret = process.env.CRON_SECRET;
@@ -34,6 +34,7 @@ export default async function handler(req, res) {
       const hits = [];
       for (const t of wanted) {
         for (const r of await recordsOf(t)) {
+          if (isPaid(r)) continue;
           const n = daysLeft(r, today);
           if (n !== null && remindOf(r).includes(n)) hits.push({ r, n });
         }

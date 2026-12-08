@@ -107,6 +107,7 @@ function filtered() {
     if (S.veh === "car" && !isCar(r)) return false;
     if (S.veh === "moto" && isCar(r)) return false;
     if (S.tile) {
+      if (isPaid(r)) return false;
       const n = daysLeft(r, today);
       if (S.tile === "overdue" && !(n !== null && n < 0 && n >= -60)) return false;
       if (S.tile === "week" && !(n !== null && n >= 0 && n <= 7)) return false;
@@ -119,7 +120,7 @@ function render() {
   const today = todayIso();
   const all = S.records;
   let ov = 0, wk = 0, mo = 0;
-  all.forEach(r => { const n = daysLeft(r, today); if (n === null) return; if (n < 0 && n >= -60) ov++; else if (n >= 0 && n <= 7) wk++; if (n >= 0 && n <= 30) mo++; });
+  all.forEach(r => { if (isPaid(r)) return; const n = daysLeft(r, today); if (n === null) return; if (n < 0 && n >= -60) ov++; else if (n >= 0 && n <= 7) wk++; if (n >= 0 && n <= 30) mo++; });
   $("kOverdue").textContent = ov + " 件"; $("kWeek").textContent = wk + " 件"; $("kMonth").textContent = mo + " 件";
   $("kTotal").textContent = all.length; $("kRate").textContent = S.rate;
   $("kIncome").textContent = "NT$ " + Math.round(all.reduce((t, r) => t + recordFee(r), 0) * S.rate / 100).toLocaleString();
@@ -135,8 +136,9 @@ function render() {
   renderList();
 }
 function recRow(r, today) {
-  const n = daysLeft(r, today), due = dueDate(r);
-  const chip = n === null ? '<span class="chip chip-gray">沒有日期</span>' : `<span class="chip ${n < 0 ? "chip-red" : n <= 7 ? "chip-orange" : n <= 30 ? "chip-blue" : "chip-gray"}">${dueLabel(n)}</span>`;
+  const n = daysLeft(r, today), due = dueDate(r), paid = isPaid(r);
+  const chip = n === null ? '<span class="chip chip-gray">沒有日期</span>' : paid ? "" : `<span class="chip ${n < 0 ? "chip-red" : n <= 7 ? "chip-orange" : n <= 30 ? "chip-blue" : "chip-gray"}">${dueLabel(n)}</span>`;
+  const startTag = due ? `<span class="start-tag">起保 ${fmtMD(due)}</span>` : "";
   const notified = notifiedThisTerm(r) ? ` · 已通知 ${r.notifiedAt && r.notifiedAt.toDate ? fmtMD(isoOf(r.notifiedAt.toDate())) : ""}` : "";
   const cs = compState(r);
   const compTag = !cs.has ? " · 未含強" : !cs.aligned ? " · 強未切齊" : "";
@@ -144,13 +146,17 @@ function recRow(r, today) {
     <div><div class="name">${escHtml(r.clientName || "（無姓名）")}</div><div class="sub">${isCar(r) ? "汽車" : "機車"} · ${escHtml(r.company || "-")}${compTag}<span class="mob-inline"> · ${escHtml(r.plateNumber || "")}</span></div></div>
     <div class="mono c-plate">${escHtml(r.plateNumber || "-")}</div>
     <div class="fee c-fee">${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "-"}</div>
-    <div class="c-due">${chip}<div class="sub">${fmtYMD(due)}${notified}</div></div>
+    <div class="c-due"><div class="due-line">${chip}${startTag}</div><div class="sub">${notified.replace(/^ · /, "")}</div></div>
     <div class="rem">${BELL}${remindLabel(remindOf(r))}</div>
     <div class="acts">
       <button type="button" class="btn2 btn-sm btn-notice" data-act="notice">複製通知</button>
-      <button type="button" class="btn btn-sm btn-green" data-act="renew">已繳費</button>
+      ${paidBtn(r, "data-act")}
       <button type="button" class="btn2 btn-sm more" data-act="open" aria-label="更多：資料卡、投保、照片、編輯、刪除"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
     </div></div>`;
+}
+function paidBtn(r, attr) {
+  return isPaid(r) ? `<button type="button" class="btn btn-sm btn-green" ${attr}="renew" aria-pressed="true">✓ 已繳費</button>`
+    : `<button type="button" class="btn2 btn-sm btn-unpaid" ${attr}="renew" aria-pressed="false">已繳費</button>`;
 }
 function isoOf(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
 function renderList() {
@@ -172,9 +178,10 @@ function renderList() {
       if (open) html += g.map(r => recRow(r, today)).join("");
     }
   } else {
-    const order = [["overdue", "已過期未繳"], ["week", "這週要處理（7 天內）"], ["month", "30 天內"], ["later", "之後"], ["lost", "過期超過 60 天（可能已沒續保）"], ["nodate", "沒有日期"]];
+    const order = [["overdue", "已過起保日未繳"], ["week", "這週要處理（7 天內）"], ["month", "30 天內"], ["later", "之後"], ["lost", "過起保日超過 60 天（可能已沒續保）"], ["paid", "已繳費"], ["nodate", "沒有日期"]];
     const groups = {}; order.forEach(([k]) => groups[k] = []);
-    list.forEach(r => groups[urgencyGroup(daysLeft(r, today))].push(r));
+    list.forEach(r => groups[isPaid(r) && dueDate(r) ? "paid" : urgencyGroup(daysLeft(r, today))].push(r));
+    groups.paid.sort((a, b) => dueDate(b).localeCompare(dueDate(a)));
     groups.overdue.sort((a, b) => daysLeft(a, today) - daysLeft(b, today));
     ["week", "month", "later"].forEach(k => groups[k].sort((a, b) => daysLeft(a, today) - daysLeft(b, today)));
     groups.lost.sort((a, b) => daysLeft(b, today) - daysLeft(a, today));
@@ -512,13 +519,13 @@ function openDrawer(id, tab) {
 function refreshOpenDrawer() { if (DR) { if (!byId(DR.id)) { closeLayer(DR.L); return; } renderDrawerHead(); if (DR.tab === "log") renderDrawerBody(); } }
 function renderDrawerHead() {
   const r = byId(DR.id), n = daysLeft(r), el = DR.L.el.querySelector("#drHead");
-  const chip = n === null ? "" : `<span class="chip ${n < 0 ? "chip-red" : n <= 7 ? "chip-orange" : "chip-blue"}">${dueLabel(n)}</span>`;
+  const chip = n === null ? "" : isPaid(r) ? '<span class="chip chip-green">✓ 已繳費</span>' : `<span class="chip ${n < 0 ? "chip-red" : n <= 7 ? "chip-orange" : "chip-blue"}">${dueLabel(n)}</span>`;
   el.innerHTML = `<div class="drawer-title"><div><h2>${escHtml(r.clientName || "（無姓名）")} <span class="mono" style="font-size:16px;color:#cbd5e1">${escHtml(r.plateNumber || "")}</span></h2>
-    <div class="muted" style="font-size:13px;margin-top:4px">${isCar(r) ? "汽車" : "機車"} · ${escHtml(r.company || "-")} · ${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "保費未填"} · ${fmtYMD(dueDate(r))} 到期 ${chip}<br>${BELL} 提醒：${remindLabel(remindOf(r))}</div></div>
+    <div class="muted" style="font-size:13px;margin-top:4px">${isCar(r) ? "汽車" : "機車"} · ${escHtml(r.company || "-")} · ${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "保費未填"} · 起保 ${fmtYMD(dueDate(r))} ${chip}<br>${BELL} 提醒：${remindLabel(remindOf(r))}</div></div>
     <button type="button" class="x-btn" data-close aria-label="關閉">×</button></div>
     <div class="drawer-acts">
       <button type="button" class="btn2 btn-sm btn-notice" data-d="notice">複製通知</button>
-      <button type="button" class="btn btn-sm btn-green" data-d="renew">已繳費</button>
+      ${paidBtn(r, "data-d")}
       <button type="button" class="btn2 btn-sm" data-d="remind">${BELL} 提醒設定</button>
       <button type="button" class="btn2 btn-sm" data-d="edit">編輯</button>
       <button type="button" class="btn2 btn-sm btn-ghost-red" data-d="delete">刪除</button></div>`;
@@ -527,7 +534,7 @@ function renderDrawerHead() {
     const a = b.dataset.d, id = DR.id;
     if (a === "notice") openNotice(id); else if (a === "renew") openRenew(id); else if (a === "edit") editRecord(id);
     else if (a === "delete") deleteRecord(id);
-    else if (a === "remind") openRemind({ list: remindOf(byId(id)), title: "到期提醒", sub: `${byId(id).clientName || ""} · ${fmtYMD(dueDate(byId(id)))} 到期`, onSave: async (l) => { try { await recordsCol.doc(id).update({ remind: l }); toast("提醒已更新"); } catch (e) { alert("儲存失敗：" + e.message); } } });
+    else if (a === "remind") openRemind({ list: remindOf(byId(id)), title: "到期提醒", sub: `${byId(id).clientName || ""} · 起保 ${fmtYMD(dueDate(byId(id)))}`, onSave: async (l) => { try { await recordsCol.doc(id).update({ remind: l }); toast("提醒已更新"); } catch (e) { alert("儲存失敗：" + e.message); } } });
   }));
 }
 function renderDrawerBody() {
@@ -689,29 +696,33 @@ function tabLog(body, r) {
     <label>最近一次續保／更新<span class="muted">${t(r.renewedAt)}</span></label>
     <label>最近一次通知<span class="muted">${t(r.notifiedAt)}${notifiedThisTerm(r) ? "（這期已通知）" : ""}</span></label>
     <label>起保日<span class="muted">${fmtYMD(r.startDate) || "—"}</span></label>
-    <label>到期日<span class="muted">${fmtYMD(dueDate(r)) || "—"}</span></label>
+    <label>起保日<span class="muted">${fmtYMD(dueDate(r)) || "—"}</span></label>
     <label>到期提醒<span class="muted">${remindLabel(remindOf(r))}</span></label>
     <label>客戶群<span class="muted">${TEAM_LABELS[r.team] || r.team || "—"}</span></label></div>
     <div class="sec">備註</div><div style="font-size:14px;color:#cbd5e1;white-space:pre-wrap">${escHtml(r.note || r.coverageDetails || "（沒有備註）")}</div>`;
 }
 
-// ---------- 續保（已繳費） ----------
-function openRenew(id) {
+// ---------- 已繳費（切換這一期的繳費狀態，不動起保日） ----------
+async function openRenew(id) {
   const r = byId(id); if (!r) return;
-  const next = dueDate(r) || "";
-  const L = openLayer("modal", `${head("確認已繳費", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · ${escHtml(r.company || "")}`)}
-    <div class="g2"><label class="field"><span>新起保日（已自動 +1 年）</span><input class="inp" type="date" id="rnDate" value="${next}"></label>
-    <label class="field"><span>新年度保費</span><input class="inp" type="number" inputmode="numeric" id="rnFee" value="${recordFee(r) || ""}"></label></div>
-    <label class="field"><span>備註</span><input class="inp" id="rnNote" value="${new Date().getFullYear()}已繳費完成"></label>
-    <div class="row" style="font-size:13px;color:#cbd5e1;flex-wrap:wrap;gap:14px"><span class="row">${BELL} 下次提醒沿用：${remindLabel(remindOf(r))}</span><label class="row"><input type="checkbox" id="rnPhoto">順便拍新保單存檔</label></div>
+  const due = dueDate(r);
+  if (!due) { toast("這筆沒有起保日，請先編輯補上"); return; }
+  if (isPaid(r)) {
+    if (!confirm(`把 ${r.clientName || r.plateNumber || "這筆"} 改回「未繳費」？`)) return;
+    try { await recordsCol.doc(id).update({ paidFor: FV.delete(), paidAt: FV.delete() }); toast("已改回未繳費"); } catch (e) { alert("更新失敗：" + e.message); }
+    return;
+  }
+  const L = openLayer("modal", `${head("確認已繳費", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · 起保 ${fmtYMD(due)}`)}
+    <label class="field"><span>這期保費</span><input class="inp" type="number" inputmode="numeric" id="rnFee" value="${recordFee(r) || ""}"></label>
+    <label class="field"><span>備註</span><input class="inp" id="rnNote" value="${escHtml(r.note || `${due.slice(0, 4)}已繳費完成`)}"></label>
+    <div class="row" style="font-size:13px;color:#cbd5e1;flex-wrap:wrap;gap:14px"><span>標記後按鈕變綠色，這筆不再推播提醒。</span><label class="row"><input type="checkbox" id="rnPhoto">順便拍新保單存檔</label></div>
     <div class="modal-acts"><button type="button" class="btn2" data-close>取消</button><button type="button" class="btn btn-green" id="rnOk">確定已繳費</button></div>`);
   L.el.querySelector("#rnOk").addEventListener("click", async () => {
-    const d = L.el.querySelector("#rnDate").value, fee = Number(L.el.querySelector("#rnFee").value) || 0;
-    if (!d) { toast("請填新起保日"); return; }
+    const fee = Number(L.el.querySelector("#rnFee").value) || 0;
     const withPhoto = L.el.querySelector("#rnPhoto").checked;
     try {
-      await recordsCol.doc(id).update({ startDate: d, expiryDate: d, fee, premium: fee, note: L.el.querySelector("#rnNote").value.trim(), renewedAt: FV.serverTimestamp() });
-      closeLayer(L); toast("已繳費，已展延 1 年");
+      await recordsCol.doc(id).update({ paidFor: due, paidAt: FV.serverTimestamp(), fee, premium: fee, note: L.el.querySelector("#rnNote").value.trim() });
+      closeLayer(L); toast("已標記已繳費");
       if (withPhoto) pickPhotos(async (list) => {
         const cur = byId(id); const merged = photosOf(cur).concat(list);
         while (merged.length > 1 && JSON.stringify({ ...cur, photos: merged }).length > 900000) merged.shift();
@@ -725,7 +736,7 @@ function openRenew(id) {
 function openNotice(id) {
   const r = byId(id); if (!r) return;
   let lang = noticeLangOf(r, S.team);
-  const L = openLayer("modal", `${head("續保通知", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · ${fmtMD(dueDate(r))} 到期`)}
+  const L = openLayer("modal", `${head("續保通知", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · 起保 ${fmtMD(dueDate(r))}`)}
     <div class="row"><div class="seg" id="ntLang"><button type="button" data-l="zh">中文</button><button type="button" data-l="vi">越南文</button></div><span class="muted" style="font-size:12px;margin-left:auto">可直接修改文字</span></div>
     <textarea class="inp" id="ntText" rows="8" aria-label="通知內容"></textarea>
     <label class="row" style="font-size:14px;color:#cbd5e1"><input type="checkbox" id="ntMark" checked>記錄為「已通知」（清單上會顯示通知日期）</label>
