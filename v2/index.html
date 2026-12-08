@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="車險追蹤">
+<title>車險追蹤（新版）</title>
+<link rel="manifest" href="/v2/manifest.json">
+<link rel="apple-touch-icon" href="/v2/icon-192.png">
+<link rel="icon" href="/v2/icon-192.png">
+<link rel="stylesheet" href="/v2/app.css?v=1">
+</head>
+<body>
+<div class="wrap" id="app">
+
+<!-- 頂列 -->
+<div class="topbar">
+  <div class="mob-only" style="flex:1;min-width:0">
+    <div class="muted" style="font-size:12px" id="todayDate"></div>
+    <div class="today-line" id="todayLine">今天要處理 0 件</div>
+  </div>
+  <div class="brand desk-only">車險追蹤</div>
+  <select id="teamSelect" class="team-sel hidden" aria-label="切換客戶群"></select>
+  <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input type="search" id="searchInput" placeholder="搜尋車牌、姓名、公司（按 / 快速搜尋）" aria-label="搜尋" autocomplete="off"></label>
+  <button type="button" class="icon-btn" id="alertsBtn" aria-label="提醒中心">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>
+    <span class="badge hidden" id="alertsBadge">0</span></button>
+  <button type="button" class="icon-btn" id="settingsBtn" aria-label="選單與設定">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <button type="button" class="btn2 btn-sm desk-only" id="backOldBtn">回舊版</button>
+</div>
+
+<!-- 建檔區：左 AI 拍照、右 表單 -->
+<div class="build" id="build">
+  <div class="ai-card">
+    <div class="ai-head"><b>AI 拍照建檔</b><span id="aiStat">讀完直接帶入右邊表單，可一次選多張</span></div>
+    <div class="drop" id="dropZone">
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#e0e7ff" stroke-width="1.6" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+      <div>把保單照片拖進來、貼上（Ctrl+V），或</div>
+      <div class="row" style="flex-wrap:wrap;justify-content:center">
+        <button type="button" class="btn" id="aiCameraBtn">拍照</button>
+        <button type="button" class="btn2" id="aiAlbumBtn">從相簿選（可多張）</button>
+      </div>
+    </div>
+    <div class="queue hidden" id="aiQueue"></div>
+  </div>
+
+  <form class="card form-card" id="entryForm" autocomplete="off">
+    <div class="form-head">
+      <div class="row"><button type="button" class="x-btn mob-only" id="formCloseBtn" aria-label="關閉">‹</button><b id="formTitle">手動輸入</b></div>
+      <div class="seg hidden" id="modeSeg"><button type="button" data-mode="new">新客戶</button><button type="button" data-mode="old">舊客戶續保</button></div>
+    </div>
+    <div class="hint hidden" id="formHint"></div>
+    <div class="g2">
+      <label class="field" data-f="clientName"><span>姓名 *</span><input class="inp" id="fName" required></label>
+      <label class="field" data-f="plateNumber"><span>車牌 *</span><input class="inp mono" id="fPlate" placeholder="ABC-8888" required></label>
+      <label class="field" data-f="company"><span>保險公司 *</span><input class="inp" id="fCompany" placeholder="富邦、新光…" required></label>
+      <label class="field" data-f="startDate"><span>起保日 *</span><input class="inp" type="date" id="fStart" required></label>
+      <label class="field" data-f="fee"><span>總保費</span><input class="inp" type="number" inputmode="numeric" id="fFee" placeholder="2569"></label>
+      <label class="field" data-f="vehicleType"><span>車種</span><select class="inp" id="fType"><option value="機車 🛵">機車</option><option value="汽車 🚗">汽車</option></select></label>
+    </div>
+    <div class="comp-row">
+      <label class="tog"><input type="checkbox" id="fHasComp" checked><span class="track"></span>含強制險</label>
+      <label class="tog"><input type="checkbox" id="fAligned" checked><span class="track"></span>切齊強制險</label>
+    </div>
+    <label class="field hidden" id="fCompWrap"><span>強制險起保日（沒切齊才要填）</span><input class="inp" type="date" id="fCompStart"></label>
+    <div class="hint info hidden" id="fCoverage"></div>
+    <label class="field"><span>到期提醒</span><button type="button" class="inp remind-btn" id="fRemindBtn"><span id="fRemindLbl">前 1 天</span><span class="muted">›</span></button></label>
+    <label class="field"><span>備註</span><input class="inp" id="fNote" placeholder="選填"></label>
+    <div class="hidden" id="fPhotosWrap">
+      <div class="row" style="justify-content:space-between"><span class="sec">照片附件</span></div>
+      <div class="photos" id="fPhotos"></div>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn2" id="formCancelBtn">清空</button>
+      <button type="submit" class="btn" id="formSaveBtn">儲存（Enter）</button>
+    </div>
+  </form>
+</div>
+
+<!-- 數字卡 -->
+<div class="tiles">
+  <button type="button" class="tile red" data-filter="overdue"><div class="t">已過期未繳</div><div class="v" id="kOverdue">0</div></button>
+  <button type="button" class="tile orange" data-filter="week"><div class="t">7 天內到期</div><div class="v" id="kWeek">0</div></button>
+  <button type="button" class="tile" data-filter="month30"><div class="t">30 天內到期</div><div class="v" id="kMonth">0</div></button>
+  <div class="tile income"><div class="t">推估收入（保費 × <span id="kRate">15</span>%）· 共 <span id="kTotal">0</span> 件</div><div class="v green" id="kIncome">NT$ 0</div></div>
+</div>
+
+<!-- 清單 -->
+<div class="card list-card">
+  <div class="list-bar">
+    <button type="button" class="pill on" data-view="urgency">依急迫度</button>
+    <button type="button" class="pill" data-view="month">依月份</button>
+    <button type="button" class="pill" data-veh="moto">只看機車</button>
+    <button type="button" class="pill" data-veh="car">只看汽車</button>
+    <span style="flex:1"></span>
+    <span class="muted desk-only" style="font-size:13px" id="filterNote"></span>
+  </div>
+  <div id="list"><div class="empty">載入資料中…</div></div>
+</div>
+</div>
+
+<div class="bottom-bar">
+  <button type="button" class="btn" id="mobCameraBtn"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>拍保單建檔</button>
+  <button type="button" class="btn2" id="mobManualBtn">手動輸入</button>
+</div>
+
+<input type="file" id="camInput" accept="image/*" capture="environment" class="hidden">
+<input type="file" id="albumInput" accept="image/*" multiple class="hidden">
+<input type="file" id="photoInput" accept="image/*" multiple class="hidden">
+<input type="file" id="profCamInput" accept="image/*" capture="environment" class="hidden">
+<input type="file" id="profAlbumInput" accept="image/*" multiple class="hidden">
+<input type="file" id="csvInput" accept=".csv,text/csv" class="hidden">
+
+<div id="layer"></div>
+
+<div class="login hidden" id="login">
+  <div class="login-box">
+    <div class="login-logo"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" aria-hidden="true"><path d="M3 13l2-5h14l2 5v5H3z"/><circle cx="7.5" cy="16" r="1.5"/><circle cx="16.5" cy="16" r="1.5"/></svg></div>
+    <div style="font-size:26px;font-weight:800">車險追蹤</div>
+    <div class="muted">僅限授權人員使用，請登入</div>
+    <button type="button" class="login-google" id="loginBtn">使用 Google 帳號登入</button>
+    <div id="loginMsg" style="font-size:13px;color:#fecaca;min-height:18px"></div>
+    <div class="card" style="padding:14px;font-size:13px;color:#cbd5e1;line-height:1.6;text-align:left">iPhone 第一次使用：在 Safari 按「分享 → 加入主畫面」，從主畫面打開後才能收到到期推播通知。</div>
+  </div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+<script src="/v2/lib.js?v=1"></script>
+<script src="/ui-switch.js?v=1"></script>
+<script src="/v2/app.js?v=1"></script>
+</body>
+</html>

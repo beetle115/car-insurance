@@ -1,0 +1,1048 @@
+// ===== 車險追蹤 新版介面 =====
+const $ = (id) => document.getElementById(id);
+const S = {
+  user: null, isOwner: false, teams: [], team: "beetle", records: [], unsub: null, sharedKey: "",
+  view: "urgency", veh: "", tile: "", search: "", openGroups: new Set(["overdue", "week", "month"]), openMonths: new Set([new Date().getMonth() + 1]),
+  rate: Number(localStorage.getItem("CAR_RATE") || 15)
+};
+const isMobile = () => window.matchMedia("(max-width: 760px)").matches;
+function apiKey() { return S.sharedKey || localStorage.getItem("GEMINI_API_KEY") || ""; }
+function defaultRemind() { try { const v = JSON.parse(localStorage.getItem("CAR_DEFAULT_REMIND") || "null"); if (Array.isArray(v) && v.length) return v; } catch (e) {} return DEFAULT_REMIND; }
+function toast(msg) {
+  const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t);
+  setTimeout(() => t.remove(), 2600);
+}
+function byId(id) { return S.records.find(r => r.id === id); }
+function photosOf(r) { return Array.isArray(r.photos) ? r.photos : (r.photo ? [r.photo] : []); }
+const BELL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>';
+
+// ---------- 疊層（抽屜、彈窗） ----------
+const layers = [];
+function openLayer(kind, html, onClose) {
+  const ov = document.createElement("div"); ov.className = "overlay" + (kind === "modal" ? " modal-ov" : "");
+  const el = document.createElement("div"); el.className = kind === "drawer" ? "drawer" : kind === "popover" ? "card popover" : kind === "wide" ? "modal wide" : "modal";
+  el.setAttribute("role", "dialog"); el.innerHTML = html;
+  if (kind === "popover") ov.style.background = "transparent";
+  $("layer").append(ov, el);
+  const L = { ov, el, onClose };
+  layers.push(L);
+  ov.addEventListener("click", () => closeLayer(L));
+  el.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => closeLayer(L)));
+  return L;
+}
+function closeLayer(L) {
+  const i = layers.indexOf(L); if (i < 0) return;
+  layers.splice(i, 1); L.ov.remove(); L.el.remove(); if (L.onClose) L.onClose();
+}
+function closeAll(kind) { [...layers].reverse().forEach(L => { if (!kind || L.el.classList.contains(kind)) closeLayer(L); }); }
+const head = (title, sub) => `<div class="modal-head"><div><h3>${title}</h3>${sub ? `<div class="muted">${sub}</div>` : ""}</div><button type="button" class="x-btn" data-close aria-label="關閉">×</button></div>`;
+function confirmBox(title, text, okText, danger) {
+  return new Promise(res => {
+    const L = openLayer("modal", `${head(escHtml(title))}<div style="font-size:14px;color:#cbd5e1;line-height:1.6">${text}</div>
+      <div class="modal-acts"><button type="button" class="btn2" data-close>取消</button><button type="button" class="btn ${danger ? "btn-red" : ""}" id="cbOk">${okText}</button></div>`, () => res(false));
+    L.el.querySelector("#cbOk").addEventListener("click", () => { L.onClose = null; closeLayer(L); res(true); });
+  });
+}
+
+// ---------- 登入 ----------
+auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+if (/Line\/|FBAN|FBAV|Instagram/i.test(navigator.userAgent)) $("loginMsg").textContent = "你在 LINE（或 FB）內建瀏覽器，Google 不允許在這裡登入。請點右上角「⋯」→ 用 Safari / Chrome 開啟。";
+$("loginBtn").addEventListener("click", async () => {
+  $("loginBtn").disabled = true; $("loginMsg").textContent = "登入中…";
+  const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: "select_account" });
+  try { await auth.signInWithPopup(p); }
+  catch (err) {
+    if (err.code === "auth/popup-blocked" || err.code === "auth/operation-not-supported-in-this-environment") { try { await auth.signInWithRedirect(p); return; } catch (e2) { err = e2; } }
+    $("loginMsg").textContent = err.code === "auth/popup-closed-by-user" ? "登入視窗被關閉了，請再按一次。" : "登入失敗：" + (err.message || err.code);
+    $("loginBtn").disabled = false;
+  }
+});
+auth.getRedirectResult().catch(err => { $("loginMsg").textContent = "登入失敗：" + (err.message || err.code); });
+auth.onAuthStateChanged(async (u) => {
+  S.user = u;
+  if (!u) { stopSync(); S.records = []; render(); $("login").classList.remove("hidden"); return; }
+  $("login").classList.add("hidden"); $("loginBtn").disabled = false;
+  S.isOwner = u.email === OWNER_EMAIL;
+  loadSharedKey();
+  loadPrefs();
+  const teams = await detectTeams();
+  if (!teams.length) { $("loginMsg").textContent = `此帳號（${u.email}）沒有使用權限，請聯絡管理者開通。`; auth.signOut(); return; }
+  S.teams = teams;
+  let saved = null; try { saved = localStorage.getItem("CAR_TEAM"); } catch (e) {}
+  const sel = $("teamSelect");
+  sel.innerHTML = teams.map(t => `<option value="${t}">${TEAM_LABELS[t]}</option>`).join("");
+  sel.classList.toggle("hidden", teams.length < 2);
+  switchTeam(teams.includes(saved) ? saved : teams[0]);
+});
+async function detectTeams() {
+  const ok = [];
+  await Promise.all(Object.keys(TEAM_LABELS).map(async t => { try { await recordsCol.where("team", "==", t).limit(1).get(); ok.push(t); } catch (e) {} }));
+  return Object.keys(TEAM_LABELS).filter(t => ok.includes(t));
+}
+async function loadSharedKey() { try { const d = await db.doc("config/gemini").get(); if (d.exists && d.data().key) S.sharedKey = d.data().key; } catch (e) {} }
+async function loadPrefs() {
+  try {
+    const d = await db.collection("userPrefs").doc(S.user.uid).get();
+    if (d.exists && Array.isArray(d.data().defaultRemind) && d.data().defaultRemind.length) localStorage.setItem("CAR_DEFAULT_REMIND", JSON.stringify(d.data().defaultRemind));
+  } catch (e) {}
+  if (FORM.mode === "manual" && !FORM.dirty) { FORM.remind = defaultRemind(); renderRemindLbl(); }
+}
+$("teamSelect").addEventListener("change", (e) => switchTeam(e.target.value));
+function switchTeam(t) {
+  S.team = t; $("teamSelect").value = t; try { localStorage.setItem("CAR_TEAM", t); } catch (e) {}
+  stopSync(); S.records = []; render();
+  S.unsub = recordsCol.where("team", "==", t).onSnapshot(snap => {
+    S.records = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    render(); refreshOpenDrawer();
+  }, err => { toast("資料讀取失敗：" + (err.message || "")); });
+}
+function stopSync() { if (S.unsub) { S.unsub(); S.unsub = null; } }
+
+// ---------- 首頁：數字卡＋清單 ----------
+function filtered() {
+  const q = S.search.trim().toLowerCase();
+  const today = todayIso();
+  return S.records.filter(r => {
+    if (q && ![r.clientName, r.plateNumber, r.company, normPlate(r.plateNumber)].some(v => (v || "").toLowerCase().includes(q))) return false;
+    if (S.veh === "car" && !isCar(r)) return false;
+    if (S.veh === "moto" && isCar(r)) return false;
+    if (S.tile) {
+      const n = daysLeft(r, today);
+      if (S.tile === "overdue" && !(n !== null && n < 0 && n >= -60)) return false;
+      if (S.tile === "week" && !(n !== null && n >= 0 && n <= 7)) return false;
+      if (S.tile === "month30" && !(n !== null && n >= 0 && n <= 30)) return false;
+    }
+    return true;
+  });
+}
+function render() {
+  const today = todayIso();
+  const all = S.records;
+  let ov = 0, wk = 0, mo = 0;
+  all.forEach(r => { const n = daysLeft(r, today); if (n === null) return; if (n < 0 && n >= -60) ov++; else if (n >= 0 && n <= 7) wk++; if (n >= 0 && n <= 30) mo++; });
+  $("kOverdue").textContent = ov + " 件"; $("kWeek").textContent = wk + " 件"; $("kMonth").textContent = mo + " 件";
+  $("kTotal").textContent = all.length; $("kRate").textContent = S.rate;
+  $("kIncome").textContent = "NT$ " + Math.round(all.reduce((t, r) => t + recordFee(r), 0) * S.rate / 100).toLocaleString();
+  const d = new Date();
+  $("todayDate").textContent = `${d.getMonth() + 1} 月 ${d.getDate()} 日 星期${"日一二三四五六"[d.getDay()]}`;
+  $("todayLine").textContent = `今天要處理 ${ov + wk} 件`;
+  const alerting = all.filter(r => isAlerting(r, today) && !notifiedThisTerm(r)).length;
+  $("alertsBadge").textContent = alerting; $("alertsBadge").classList.toggle("hidden", !alerting);
+  document.querySelectorAll(".tile[data-filter]").forEach(t => t.classList.toggle("on", t.dataset.filter === S.tile));
+  document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === S.view));
+  document.querySelectorAll("[data-veh]").forEach(b => b.classList.toggle("on", b.dataset.veh === S.veh));
+  $("filterNote").textContent = S.tile ? "已篩選（再點一次數字卡取消）" : `共 ${all.length} 筆`;
+  renderList();
+}
+function recRow(r, today) {
+  const n = daysLeft(r, today), due = dueDate(r);
+  const chip = n === null ? '<span class="chip chip-gray">沒有日期</span>' : `<span class="chip ${n < 0 ? "chip-red" : n <= 7 ? "chip-orange" : n <= 30 ? "chip-blue" : "chip-gray"}">${dueLabel(n)}</span>`;
+  const notified = notifiedThisTerm(r) ? ` · 已通知 ${r.notifiedAt && r.notifiedAt.toDate ? fmtMD(isoOf(r.notifiedAt.toDate())) : ""}` : "";
+  const cs = compState(r);
+  const compTag = !cs.has ? " · 未含強" : !cs.aligned ? " · 強未切齊" : "";
+  return `<div class="rec" data-id="${r.id}">
+    <div><div class="name">${escHtml(r.clientName || "（無姓名）")}</div><div class="sub">${isCar(r) ? "汽車" : "機車"} · ${escHtml(r.company || "-")}${compTag}<span class="mob-inline"> · ${escHtml(r.plateNumber || "")}</span></div></div>
+    <div class="mono c-plate">${escHtml(r.plateNumber || "-")}</div>
+    <div class="fee c-fee">${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "-"}</div>
+    <div class="c-due">${chip}<div class="sub">${fmtYMD(due)}${notified}</div></div>
+    <div class="rem">${BELL}${remindLabel(remindOf(r))}</div>
+    <div class="acts">
+      <button type="button" class="btn2 btn-sm btn-notice" data-act="notice">複製通知</button>
+      <button type="button" class="btn btn-sm btn-green" data-act="renew">已繳費</button>
+      <button type="button" class="btn2 btn-sm more" data-act="open" aria-label="更多：資料卡、投保、照片、編輯、刪除"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+    </div></div>`;
+}
+function isoOf(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+function renderList() {
+  const box = $("list");
+  if (!S.user) { box.innerHTML = '<div class="empty">請先登入</div>'; return; }
+  const list = filtered(), today = todayIso();
+  if (!list.length) { box.innerHTML = `<div class="empty">${S.records.length ? "沒有符合的資料" : "還沒有資料，從上面拍照或手動輸入建立第一筆"}</div>`; return; }
+  let html = "";
+  if (S.view === "month") {
+    const groups = {}; for (let i = 1; i <= 12; i++) groups[i] = [];
+    list.forEach(r => { const d = dueDate(r); const m = d ? parseInt(d.split("-")[1], 10) : 0; (groups[m] || groups[1]).push(r); });
+    for (let k = 0; k < 12; k++) {
+      const m = ((new Date().getMonth()) + k) % 12 + 1;   // 從這個月開始排
+      const g = groups[m].sort((a, b) => dueDate(a).slice(5).localeCompare(dueDate(b).slice(5)));
+      if (!g.length && S.search) continue;
+      const open = S.openMonths.has(m);
+      const inc = Math.round(g.reduce((t, r) => t + recordFee(r), 0) * S.rate / 100);
+      html += `<button type="button" class="month-h" data-month="${m}"><span class="row" style="gap:10px"><b>${m} 月</b><span class="chip chip-gray">${g.length} 筆</span>${g.length ? `<span style="font-size:13px;color:#34d399">推估收入 NT$ ${inc.toLocaleString()}</span>` : ""}</span><span class="muted">${open ? "▲" : "▼"}</span></button>`;
+      if (open) html += g.map(r => recRow(r, today)).join("");
+    }
+  } else {
+    const order = [["overdue", "已過期未繳"], ["week", "這週要處理（7 天內）"], ["month", "30 天內"], ["later", "之後"], ["lost", "過期超過 60 天（可能已沒續保）"], ["nodate", "沒有日期"]];
+    const groups = {}; order.forEach(([k]) => groups[k] = []);
+    list.forEach(r => groups[urgencyGroup(daysLeft(r, today))].push(r));
+    groups.overdue.sort((a, b) => daysLeft(a, today) - daysLeft(b, today));
+    ["week", "month", "later"].forEach(k => groups[k].sort((a, b) => daysLeft(a, today) - daysLeft(b, today)));
+    groups.lost.sort((a, b) => daysLeft(b, today) - daysLeft(a, today));
+    order.forEach(([k, label]) => {
+      const g = groups[k]; if (!g.length) return;
+      const open = S.openGroups.has(k) || !!S.search || !!S.tile;
+      const limit = k === "later" && !S.search ? 30 : Infinity;
+      html += `<div class="grp-title ${k}"><span>${label} · ${g.length} 件</span><button type="button" class="grp-toggle" data-grp="${k}">${open ? "收合" : "展開"}</button></div>`;
+      if (open) {
+        html += g.slice(0, limit).map(r => recRow(r, today)).join("");
+        if (g.length > limit) html += `<div class="more-row">還有 ${g.length - limit} 件，用搜尋或「依月份」查看</div>`;
+      }
+    });
+  }
+  box.innerHTML = html;
+}
+$("list").addEventListener("click", (e) => {
+  const mh = e.target.closest(".month-h");
+  if (mh) { const m = Number(mh.dataset.month); S.openMonths.has(m) ? S.openMonths.delete(m) : S.openMonths.add(m); renderList(); return; }
+  const gt = e.target.closest("[data-grp]");
+  if (gt) { const k = gt.dataset.grp; S.openGroups.has(k) ? S.openGroups.delete(k) : S.openGroups.add(k); renderList(); return; }
+  const row = e.target.closest(".rec"); if (!row) return;
+  const id = row.dataset.id, act = (e.target.closest("[data-act]") || {}).dataset?.act;
+  if (act === "notice") openNotice(id);
+  else if (act === "renew") openRenew(id);
+  else openDrawer(id);
+});
+document.querySelectorAll(".tile[data-filter]").forEach(t => t.addEventListener("click", () => { S.tile = S.tile === t.dataset.filter ? "" : t.dataset.filter; S.view = "urgency"; render(); }));
+document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => { S.view = b.dataset.view; render(); }));
+document.querySelectorAll("[data-veh]").forEach(b => b.addEventListener("click", () => { S.veh = S.veh === b.dataset.veh ? "" : b.dataset.veh; render(); }));
+$("searchInput").addEventListener("input", (e) => { S.search = e.target.value; renderList(); });
+document.addEventListener("keydown", (e) => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "");
+  if (e.key === "/" && !typing) { e.preventDefault(); $("searchInput").focus(); }
+  if (e.key === "Escape" && layers.length) closeLayer(layers[layers.length - 1]);
+});
+
+// ---------- 建檔表單（手動／AI 確認／編輯 共用） ----------
+const FORM = { mode: "manual", editId: null, item: null, matched: null, aiMode: "new", locked: false, remind: defaultRemind(), photos: [], coverage: null, dirty: false, touched: new Set() };
+const F = { clientName: "fName", plateNumber: "fPlate", company: "fCompany", startDate: "fStart", fee: "fFee", vehicleType: "fType" };
+function setField(k, v) { $(F[k]).value = v == null ? "" : v; }
+function getForm() {
+  return {
+    clientName: $("fName").value.trim(), plateNumber: $("fPlate").value.trim().toUpperCase(), company: cleanCompany($("fCompany").value.trim()),
+    vehicleType: $("fType").value, startDate: $("fStart").value, fee: Number($("fFee").value) || 0
+  };
+}
+function markWarn(set) { document.querySelectorAll("#entryForm .field[data-f]").forEach(el => el.classList.toggle("warn", !!(set && set.has(el.dataset.f)))); }
+function renderComp() {
+  const has = $("fHasComp").checked;
+  $("fAligned").disabled = !has; if (!has) $("fAligned").checked = false;
+  $("fCompWrap").classList.toggle("hidden", !(has && !$("fAligned").checked));
+}
+function setComp(st) { $("fHasComp").checked = !!st.has; $("fAligned").checked = !!st.has && !!st.aligned; $("fCompStart").value = st.has && !st.aligned ? (st.compStart || "") : ""; renderComp(); }
+$("fHasComp").addEventListener("change", () => { if ($("fHasComp").checked) $("fAligned").checked = true; renderComp(); });
+$("fAligned").addEventListener("change", renderComp);
+$("fCompStart").addEventListener("change", () => { const cs = $("fCompStart").value, vs = $("fStart").value; if (cs && vs) { $("fAligned").checked = cs === vs; renderComp(); } });
+function renderRemindLbl() { $("fRemindLbl").textContent = remindLabel(FORM.remind); }
+$("fRemindBtn").addEventListener("click", () => openRemind({ list: FORM.remind, title: "這筆的到期提醒", onSave: (l) => { FORM.remind = l; renderRemindLbl(); } }));
+$("entryForm").addEventListener("input", (e) => {
+  FORM.dirty = true;
+  const f = e.target.closest(".field[data-f]"); if (f) { FORM.touched.add(f.dataset.f); f.classList.remove("warn"); }
+  if (FORM.mode === "ai" && (e.target.id === "fPlate" || e.target.id === "fName")) refreshMatch();
+});
+function showBuildSheet(on) { $("build").classList.toggle("sheet", on); document.body.style.overflow = on ? "hidden" : ""; }
+$("formCloseBtn").addEventListener("click", () => { showBuildSheet(false); });
+
+function resetForm() {
+  FORM.mode = "manual"; FORM.editId = null; FORM.item = null; FORM.matched = null; FORM.aiMode = "new"; FORM.locked = false;
+  FORM.remind = defaultRemind(); FORM.photos = []; FORM.coverage = null; FORM.dirty = false; FORM.touched = new Set();
+  $("entryForm").reset(); setComp({ has: true, aligned: true }); markWarn(null);
+  $("formTitle").textContent = "手動輸入"; $("modeSeg").classList.add("hidden"); $("formHint").classList.add("hidden");
+  $("fCoverage").classList.add("hidden"); $("fPhotosWrap").classList.add("hidden");
+  $("formCancelBtn").textContent = "清空"; $("formSaveBtn").textContent = isMobile() ? "儲存" : "儲存（Enter）"; $("formSaveBtn").disabled = false;
+  renderRemindLbl(); renderQueue();
+}
+$("formCancelBtn").addEventListener("click", () => {
+  if (FORM.mode === "ai" && FORM.item) { FORM.item.status = "skipped"; nextFromQueue(); return; }
+  resetForm(); showBuildSheet(false);
+});
+$("mobManualBtn").addEventListener("click", () => { resetForm(); showBuildSheet(true); setTimeout(() => $("fName").focus(), 50); });
+
+// 舊客戶比對
+function refreshMatch() {
+  const p = $("fPlate").value, n = $("fName").value;
+  FORM.matched = findMatchedRecord(S.records, p, n) || (FORM.item && FORM.item.parsed ? findMatchedRecord(S.records, FORM.item.parsed.plateNumber, n) : null);
+  if (!FORM.locked) {
+    const m = FORM.matched;
+    FORM.aiMode = m && (normPlate(m.plateNumber) === normPlate(p) || (n.trim() && (m.clientName || "").trim() === n.trim())) ? "old" : "new";
+  }
+  renderMatch();
+}
+function renderMatch() {
+  const seg = $("modeSeg"), hint = $("formHint"), m = FORM.matched;
+  seg.classList.toggle("hidden", FORM.mode !== "ai");
+  seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.mode === FORM.aiMode));
+  if (FORM.mode !== "ai") return;
+  const desc = m ? `${escHtml(m.clientName || "（無姓名）")}｜${escHtml(m.plateNumber || "")}｜${escHtml(m.company || "")}` : "";
+  hint.classList.remove("hidden");
+  if (FORM.aiMode === "old" && m) {
+    const cur = $("fName").value.trim(), diff = cur && m.clientName && m.clientName.trim() !== cur;
+    hint.className = "hint " + (diff ? "warn" : "ok");
+    hint.innerHTML = diff ? `姓名不同（舊資料：${escHtml(m.clientName)}／這次：${escHtml(cur)}）。如果是新客戶，請切到「新客戶」` : `找到舊客戶：${desc}，存檔會更新這筆`;
+  } else if (FORM.aiMode === "old") { hint.className = "hint warn"; hint.textContent = "找不到相符的舊客戶，存檔時會建立新客戶"; }
+  else if (m) { hint.className = "hint info"; hint.innerHTML = `有相似的舊客戶：${desc}。如果是同一位，請切到「舊客戶續保」`; }
+  else hint.classList.add("hidden");
+}
+$("modeSeg").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-mode]"); if (!b) return;
+  FORM.aiMode = b.dataset.mode; FORM.locked = true;
+  if (FORM.aiMode === "old" && FORM.matched) $("fPlate").value = FORM.matched.plateNumber;
+  else if (FORM.aiMode === "new" && FORM.item && FORM.item.parsed) $("fPlate").value = (FORM.item.parsed.plateNumber || "").toUpperCase();
+  renderMatch();
+});
+
+// 存檔
+$("entryForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const v = getForm();
+  if (!v.clientName || !v.plateNumber || !v.startDate) { toast("姓名、車牌、起保日要填"); return; }
+  const data = { ...v, expiryDate: v.startDate, premium: v.fee, ...compFields($("fHasComp").checked, $("fAligned").checked, $("fCompStart").value), note: $("fNote").value.trim(), remind: FORM.remind };
+  $("formSaveBtn").disabled = true;
+  try {
+    if (FORM.mode === "edit") {
+      data.photos = FORM.photos;
+      await recordsCol.doc(FORM.editId).update(data);
+      toast("已更新");
+    } else if (FORM.mode === "ai") {
+      const it = FORM.item;
+      const existId = FORM.aiMode === "old" && FORM.matched ? FORM.matched.id : null;
+      if (FORM.coverage && coverageCount(FORM.coverage)) { data.coverage = FORM.coverage; data.coverageCount = coverageCount(FORM.coverage); }
+      let note = "";
+      if (it && it.stored) {
+        const old = existId ? byId(existId) : null;
+        const merged = (old ? photosOf(old) : []).concat([it.stored]);
+        while (merged.length > 1 && JSON.stringify({ ...(old || {}), ...data, photos: merged }).length > 900000) merged.shift();
+        data.photos = merged;
+        note = "，保單照片已保存";
+      }
+      if (existId) { await recordsCol.doc(existId).update({ ...data, renewedAt: FV.serverTimestamp() }); toast("已更新舊客戶" + note); }
+      else { await recordsCol.add({ ...data, team: S.team, createdAt: FV.serverTimestamp() }); toast("已建立新客戶" + note); }
+      logAi(it, v);
+      it.status = "saved";
+      $("formSaveBtn").disabled = false;
+      nextFromQueue();
+      return;
+    } else {
+      const exist = S.records.find(r => normPlate(r.plateNumber) === normPlate(v.plateNumber));
+      if (exist) { await recordsCol.doc(exist.id).update(data); toast("同車牌的舊客戶已更新"); }
+      else { await recordsCol.add({ ...data, team: S.team, createdAt: FV.serverTimestamp() }); toast("已建立新客戶"); }
+    }
+    resetForm(); showBuildSheet(false);
+  } catch (err) { alert("存檔失敗：" + err.message); }
+  $("formSaveBtn").disabled = false;
+});
+function logAi(it, final) {
+  if (!it || !it.parsed || !window.UISwitch) return;
+  const p = it.parsed;
+  const orig = { clientName: (p.clientName || "").trim(), plateNumber: (p.plateNumber || "").trim().toUpperCase(), company: cleanCompany(p.company || ""), startDate: cleanDate(p.startDate), fee: Number(p.fee) || 0, vehicleType: p.vehicleType || "" };
+  const changed = Object.keys(orig).filter(k => k === "plateNumber" ? normPlate(orig[k]) !== normPlate(final[k]) : String(orig[k]) !== String(final[k])).length;
+  UISwitch.logUsage(S.user, { kind: "ai", ms: it.ms || 0, changed, fields: 6 });
+}
+
+// 編輯：把一筆資料帶進同一張表
+function editRecord(id) {
+  const r = byId(id); if (!r) return;
+  closeAll();
+  resetForm();
+  FORM.mode = "edit"; FORM.editId = id; FORM.remind = remindOf(r); FORM.photos = [...photosOf(r)];
+  setField("clientName", r.clientName); setField("plateNumber", r.plateNumber); setField("company", r.company);
+  setField("startDate", r.startDate || r.expiryDate); setField("fee", recordFee(r) || ""); $("fType").value = isCar(r) ? "汽車 🚗" : "機車 🛵";
+  setComp(compState(r)); $("fNote").value = r.note || r.coverageDetails || "";
+  $("formTitle").textContent = `編輯：${r.clientName || ""}`; $("formCancelBtn").textContent = "取消"; $("formSaveBtn").textContent = "更新儲存";
+  $("fPhotosWrap").classList.remove("hidden"); renderFormPhotos(); renderRemindLbl();
+  if (isMobile()) showBuildSheet(true); else window.scrollTo({ top: 0, behavior: "smooth" });
+}
+function renderFormPhotos() {
+  $("fPhotos").innerHTML = FORM.photos.map((p, i) => `<div class="thumb"><img src="${p}" data-i="${i}" alt="照片 ${i + 1}"><button type="button" class="del" data-del="${i}" aria-label="刪除照片">×</button></div>`).join("") +
+    `<button type="button" class="add-thumb" id="fAddPhoto">＋ 新增</button>`;
+}
+$("fPhotos").addEventListener("click", (e) => {
+  const d = e.target.closest("[data-del]"); if (d) { FORM.photos.splice(Number(d.dataset.del), 1); renderFormPhotos(); return; }
+  const img = e.target.closest("img[data-i]"); if (img) { openLightbox(FORM.photos, Number(img.dataset.i)); return; }
+  if (e.target.closest("#fAddPhoto")) pickPhotos((list) => { FORM.photos.push(...list); renderFormPhotos(); });
+});
+let photoCb = null;
+function pickPhotos(cb) { photoCb = cb; $("photoInput").value = ""; $("photoInput").click(); }
+$("photoInput").addEventListener("change", async (e) => {
+  const files = Array.from(e.target.files || []); if (!files.length || !photoCb) return;
+  const out = []; for (const f of files) out.push(await compressImage(f, 1000, 0.7));
+  photoCb(out); photoCb = null;
+});
+
+// ---------- AI 拍照：排隊讀取 ----------
+const QUEUE = [];
+let qBusy = false;
+function needKey() {
+  if (apiKey()) return false;
+  alert("還沒有 AI 金鑰，請到「選單 › AI 金鑰」設定"); openSettings(); return true;
+}
+$("aiCameraBtn").addEventListener("click", () => { if (!needKey()) { $("camInput").value = ""; $("camInput").click(); } });
+$("aiAlbumBtn").addEventListener("click", () => { if (!needKey()) { $("albumInput").value = ""; $("albumInput").click(); } });
+$("mobCameraBtn").addEventListener("click", () => { if (!needKey()) { $("camInput").value = ""; $("camInput").click(); } });
+$("dropZone").addEventListener("click", (e) => { if (e.target === $("dropZone") && !needKey()) { $("albumInput").value = ""; $("albumInput").click(); } });
+$("camInput").addEventListener("change", (e) => addFiles(e.target.files));
+$("albumInput").addEventListener("change", (e) => addFiles(e.target.files));
+["dragenter", "dragover"].forEach(t => $("dropZone").addEventListener(t, (e) => { e.preventDefault(); $("dropZone").classList.add("over"); }));
+["dragleave", "drop"].forEach(t => $("dropZone").addEventListener(t, (e) => { e.preventDefault(); $("dropZone").classList.remove("over"); }));
+$("dropZone").addEventListener("drop", (e) => addFiles(e.dataTransfer.files));
+document.addEventListener("paste", (e) => {
+  if (layers.length) return;
+  const files = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith("image/"));
+  if (files.length) { e.preventDefault(); addFiles(files); }
+});
+let qSeq = 0;
+function addFiles(fileList) {
+  const files = Array.from(fileList || []).filter(f => f.type.startsWith("image/") || !f.type);
+  if (!files.length || needKey()) return;
+  files.forEach(file => QUEUE.push({ id: ++qSeq, file, status: "wait", thumb: "", stored: "", parsed: null, warn: new Set(), ms: 0 }));
+  renderQueue();
+  // 表單空著就直接打開第一張
+  if (!(FORM.mode === "ai" && FORM.item) && !(FORM.dirty && FORM.mode !== "ai")) loadItem(QUEUE.find(q => q.status === "wait" || q.status === "reading" || q.status === "done"));
+  processQueue();
+}
+async function processQueue() {
+  if (qBusy) return; qBusy = true;
+  try {
+    for (;;) {
+      const it = QUEUE.find(q => q.status === "wait"); if (!it) break;
+      await readItem(it);
+    }
+  } finally { qBusy = false; }
+}
+async function readItem(it) {
+  it.status = "reading"; renderQueue(); if (FORM.item === it) renderItemState();
+  const t0 = performance.now();
+  try {
+    const img = await loadImage(it.file);
+    it.stored = drawJpeg(img, 1000, 0.7);       // 存檔＆送 AI 用同一張，只壓縮一次
+    it.thumb = drawJpeg(img, 240, 0.6);
+    renderQueue();
+    const key = apiKey();
+    const covP = geminiCall(key, COVERAGE_PROMPT, it.stored, 700).then(c => { it.coverage = normalizeCoverage(c); if (FORM.item === it) { FORM.coverage = it.coverage; renderCoverage(); } }).catch(() => { it.coverage = {}; });
+    const parsed = await geminiCall(key, POLICY_PROMPT, it.stored, 500, (txt) => { if (FORM.item === it) fillPartial(partialFields(txt)); });
+    it.ms = Math.round(performance.now() - t0);
+    it.parsed = parsed; it.warn = checkPolicy(parsed); it.status = "done";
+    $("aiStat").textContent = `上一張讀完 ${(it.ms / 1000).toFixed(1)} 秒`;
+    renderQueue();
+    if (FORM.item === it) applyParsed(it);
+    else if (!FORM.item && !(FORM.dirty && FORM.mode !== "ai")) loadItem(it);
+  } catch (err) {
+    it.status = "error"; it.error = err.message; renderQueue();
+    if (FORM.item === it) renderItemState();
+    toast("辨識失敗：" + err.message);
+  }
+}
+function renderQueue() {
+  const q = QUEUE.filter(x => x.status !== "saved" && x.status !== "skipped");
+  $("aiQueue").classList.toggle("hidden", !q.length);
+  $("aiQueue").innerHTML = q.map((x, i) => {
+    const st = x.status === "reading" ? '<span class="chip" style="background:rgba(255,255,255,.18)">讀取中…</span>' : x.status === "done" ? `<span class="chip chip-green">讀完 ${(x.ms / 1000).toFixed(1)} 秒</span>` : x.status === "error" ? '<span class="chip chip-red">失敗，點我重試</span>' : '<span class="chip chip-gray">排隊中</span>';
+    return `<div class="qitem ${FORM.item === x ? "active" : ""}" data-q="${x.id}"><div class="${x.status === "reading" ? "scan" : ""}">${x.thumb ? `<img src="${x.thumb}" alt="保單 ${i + 1}">` : '<div style="height:90px;border-radius:6px;background:#cbd5e1"></div>'}</div><div class="row" style="justify-content:space-between"><b>保單 ${i + 1}</b>${st}</div></div>`;
+  }).join("");
+}
+$("aiQueue").addEventListener("click", (e) => {
+  const el = e.target.closest("[data-q]"); if (!el) return;
+  const it = QUEUE.find(x => x.id === Number(el.dataset.q)); if (!it) return;
+  if (it.status === "error") { it.status = "wait"; processQueue(); }
+  loadItem(it);
+});
+function loadItem(it) {
+  if (!it) return;
+  resetForm();
+  FORM.mode = "ai"; FORM.item = it; FORM.remind = defaultRemind(); FORM.coverage = it.coverage || null;
+  $("formCancelBtn").textContent = "略過"; $("formSaveBtn").textContent = isMobile() ? "確認存檔" : "確認存檔（Enter）";
+  renderItemState(); renderRemindLbl();
+  if (it.status === "done") applyParsed(it);
+  renderQueue();
+  if (isMobile()) showBuildSheet(true);
+}
+function renderItemState() {
+  const it = FORM.item; if (!it) return;
+  const n = QUEUE.filter(x => x.status !== "saved" && x.status !== "skipped").indexOf(it) + 1;
+  $("formTitle").textContent = it.status === "reading" || it.status === "wait" ? `AI 讀取中…（保單 ${n}）` : it.status === "error" ? `保單 ${n} 讀取失敗` : `確認保單 ${n}`;
+  if (it.status === "error") { $("formHint").className = "hint warn"; $("formHint").textContent = "讀取失敗：" + (it.error || "") + "。可以直接手動填，或點上方縮圖重試。"; }
+}
+function fillPartial(p) {
+  Object.entries({ clientName: p.clientName, plateNumber: p.plateNumber, company: p.company }).forEach(([k, v]) => {
+    if (v && !FORM.touched.has(k)) setField(k, k === "plateNumber" ? String(v).toUpperCase() : k === "company" ? cleanCompany(v) : v);
+  });
+}
+function applyParsed(it) {
+  const p = it.parsed || {};
+  const set = (k, v) => { if (!FORM.touched.has(k)) setField(k, v); };
+  set("clientName", (p.clientName || "").trim());
+  set("plateNumber", (p.plateNumber || "").trim().toUpperCase());
+  set("company", cleanCompany(p.company || ""));
+  set("startDate", cleanDate(p.startDate));
+  set("fee", Number(p.fee) || "");
+  if (!FORM.touched.has("vehicleType")) $("fType").value = String(p.vehicleType || "").includes("汽") ? "汽車 🚗" : "機車 🛵";
+  setComp(compFromAi(p));
+  markWarn(it.warn);
+  FORM.coverage = it.coverage || FORM.coverage; renderCoverage();
+  renderItemState(); refreshMatch();
+  if (FORM.aiMode === "old" && FORM.matched) { $("fPlate").value = FORM.matched.plateNumber; FORM.remind = remindOf(FORM.matched); renderRemindLbl(); }
+  const warnN = it.warn.size;
+  $("formTitle").textContent += warnN ? `（${warnN} 個欄位請看一眼）` : "";
+}
+function renderCoverage() {
+  const el = $("fCoverage");
+  if (FORM.mode !== "ai") { el.classList.add("hidden"); return; }
+  el.classList.remove("hidden");
+  if (!FORM.coverage) { el.textContent = "投保內容讀取中…"; return; }
+  const chips = coverageChips(FORM.coverage);
+  el.textContent = chips.length ? `投保內容：${chips.length} 項（${chips.join("、")}）` : "投保內容：沒讀到險種，存檔後可在「投保內容」補上";
+}
+function nextFromQueue() {
+  const nx = QUEUE.find(x => x.status === "done") || QUEUE.find(x => x.status === "reading" || x.status === "wait");
+  if (nx) loadItem(nx); else { resetForm(); showBuildSheet(false); }
+}
+window.addEventListener("beforeunload", (e) => { if (QUEUE.some(x => x.status === "done" || x.status === "reading" || x.status === "wait")) { e.preventDefault(); e.returnValue = ""; } });
+
+// ---------- 客戶詳細（抽屜） ----------
+let DR = null;   // { L, id, tab }
+function openDrawer(id, tab) {
+  const r = byId(id); if (!r) return;
+  if (DR) closeLayer(DR.L);
+  const L = openLayer("drawer", `<div class="drawer-head" id="drHead"></div>
+    <div class="tabs" id="drTabs"><button type="button" data-tab="profile">資料卡</button><button type="button" data-tab="coverage">投保內容</button><button type="button" data-tab="photos">照片</button><button type="button" data-tab="log">紀錄</button></div>
+    <div class="drawer-body" id="drBody"></div>`, () => { DR = null; });
+  DR = { L, id, tab: tab || "profile" };
+  L.el.querySelector("#drTabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { DR.tab = b.dataset.tab; renderDrawerBody(); } });
+  renderDrawerHead(); renderDrawerBody();
+}
+function refreshOpenDrawer() { if (DR) { if (!byId(DR.id)) { closeLayer(DR.L); return; } renderDrawerHead(); if (DR.tab === "log") renderDrawerBody(); } }
+function renderDrawerHead() {
+  const r = byId(DR.id), n = daysLeft(r), el = DR.L.el.querySelector("#drHead");
+  const chip = n === null ? "" : `<span class="chip ${n < 0 ? "chip-red" : n <= 7 ? "chip-orange" : "chip-blue"}">${dueLabel(n)}</span>`;
+  el.innerHTML = `<div class="drawer-title"><div><h2>${escHtml(r.clientName || "（無姓名）")} <span class="mono" style="font-size:16px;color:#cbd5e1">${escHtml(r.plateNumber || "")}</span></h2>
+    <div class="muted" style="font-size:13px;margin-top:4px">${isCar(r) ? "汽車" : "機車"} · ${escHtml(r.company || "-")} · ${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "保費未填"} · ${fmtYMD(dueDate(r))} 到期 ${chip}<br>${BELL} 提醒：${remindLabel(remindOf(r))}</div></div>
+    <button type="button" class="x-btn" data-close aria-label="關閉">×</button></div>
+    <div class="drawer-acts">
+      <button type="button" class="btn2 btn-sm btn-notice" data-d="notice">複製通知</button>
+      <button type="button" class="btn btn-sm btn-green" data-d="renew">已繳費</button>
+      <button type="button" class="btn2 btn-sm" data-d="remind">${BELL} 提醒設定</button>
+      <button type="button" class="btn2 btn-sm" data-d="edit">編輯</button>
+      <button type="button" class="btn2 btn-sm btn-ghost-red" data-d="delete">刪除</button></div>`;
+  el.querySelector("[data-close]").addEventListener("click", () => closeLayer(DR.L));
+  el.querySelectorAll("[data-d]").forEach(b => b.addEventListener("click", () => {
+    const a = b.dataset.d, id = DR.id;
+    if (a === "notice") openNotice(id); else if (a === "renew") openRenew(id); else if (a === "edit") editRecord(id);
+    else if (a === "delete") deleteRecord(id);
+    else if (a === "remind") openRemind({ list: remindOf(byId(id)), title: "到期提醒", sub: `${byId(id).clientName || ""} · ${fmtYMD(dueDate(byId(id)))} 到期`, onSave: async (l) => { try { await recordsCol.doc(id).update({ remind: l }); toast("提醒已更新"); } catch (e) { alert("儲存失敗：" + e.message); } } });
+  }));
+}
+function renderDrawerBody() {
+  DR.L.el.querySelectorAll("#drTabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === DR.tab));
+  const body = DR.L.el.querySelector("#drBody");
+  body.onclick = null; PROF = null;
+  ({ profile: tabProfile, coverage: tabCoverage, photos: tabPhotos, log: tabLog })[DR.tab](body, byId(DR.id));
+}
+
+// 資料卡
+const PF = [["pName", "姓名"], ["pBirth", "生日（民國）"], ["pIdNo", "身分證／居留證", "mono"], ["pGender", "性別"], ["pPhone", "手機", "mono"], ["pLine", "LINE ID"], ["pEmail", "Email"], ["pAddress", "地址"],
+  ["pOwner", "車主"], ["pPlate", "車牌", "mono"], ["pModel", "廠牌／型式"], ["pMfg", "出廠年月（西元）"], ["pCc", "排氣量"], ["pIssue", "發照日期"], ["pEngine", "引擎號碼", "mono"], ["pChassis", "車身號碼", "mono"]];
+const PROF_SOURCES = ["轉介紹", "網路", "自己客戶", "其他"];
+let PROF = null;
+async function tabProfile(body, r) {
+  PROF = { id: r.id, team: r.team || S.team, photos: [], deleted: [], source: "", showId: false };
+  const inp = ([k, l, cls]) => k === "pGender" ? `<label class="field"><span>${l}</span><select class="inp" id="${k}"><option value=""></option><option>男</option><option>女</option></select></label>`
+    : `<label class="field"><span>${l}</span><input class="inp ${cls || ""}" id="${k}"></label>`;
+  body.innerHTML = `<div class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="pSnap">拍身分證／行照</button><button type="button" class="btn2 btn-sm" id="pAlbum">從相簿選</button><span class="muted" style="font-size:12px" id="pMsg">AI 讀完自動填入，可再修改</span></div>
+    <div class="photos" id="pPhotos"><span class="muted" style="font-size:12px">載入中…</span></div>
+    <div class="sec">基本資料</div><div class="g2">${PF.slice(0, 8).map(inp).join("")}</div>
+    <div class="sec">客戶來源</div><div class="row" style="flex-wrap:wrap" id="pSources">${PROF_SOURCES.map(s => `<button type="button" class="pill" data-src="${s}">${s}</button>`).join("")}</div>
+    <div class="g2"><label class="field"><span>介紹人</span><input class="inp" id="pReferrer"></label><label class="field"><span>備註</span><input class="inp" id="pNote" placeholder="例：只用 LINE 聯絡"></label></div>
+    <div class="sec">車籍資料（行照）</div><div class="g2">${PF.slice(8).map(inp).join("")}</div>
+    <div class="modal-acts"><button type="button" class="btn" id="pSave">儲存資料卡</button></div>`;
+  const q = (id) => body.querySelector("#" + id);
+  q("pName").value = r.clientName || ""; q("pPlate").value = r.plateNumber || "";
+  q("pBirth").placeholder = PROF.team === "hoang" ? "例：820417" : "例：82/04/17";
+  const renderSrc = () => body.querySelectorAll("#pSources [data-src]").forEach(b => b.classList.toggle("on", b.dataset.src === PROF.source));
+  const renderPh = () => {
+    q("pPhotos").innerHTML = PROF.photos.length ? PROF.photos.map((p, i) => `<div class="thumb"><img src="${p.data}" data-i="${i}" alt="${escHtml(p.label)}"><button type="button" class="del" data-del="${i}" aria-label="刪除">×</button><span class="lbl">${escHtml(p.label)}</span></div>`).join("") : '<span class="muted" style="font-size:12px">還沒有證件照片</span>';
+  };
+  q("pSources").addEventListener("click", (e) => { const b = e.target.closest("[data-src]"); if (b) { PROF.source = PROF.source === b.dataset.src ? "" : b.dataset.src; renderSrc(); } });
+  q("pPhotos").addEventListener("click", async (e) => {
+    const d = e.target.closest("[data-del]");
+    if (d) { const i = Number(d.dataset.del); if (!(await confirmBox("刪除照片", `刪除這張「${escHtml(PROF.photos[i].label)}」？按儲存後生效。`, "刪除", true))) return; if (PROF.photos[i].id) PROF.deleted.push(PROF.photos[i].id); PROF.photos.splice(i, 1); renderPh(); return; }
+    const img = e.target.closest("img[data-i]"); if (img) openLightbox(PROF.photos.map(p => p.data), Number(img.dataset.i));
+  });
+  q("pSnap").addEventListener("click", () => { if (!needKey()) { $("profCamInput").value = ""; $("profCamInput").click(); } });
+  q("pAlbum").addEventListener("click", () => { if (!needKey()) { $("profAlbumInput").value = ""; $("profAlbumInput").click(); } });
+  PROF.handle = async (files) => {
+    for (const f of files) {
+      q("pMsg").textContent = "辨識中…";
+      const img = await loadImage(f);
+      const stored = drawJpeg(img, 1200, 0.72);
+      let label = "證件";
+      try {
+        const p = await geminiCall(apiKey(), PROFILE_AI_PROMPT, stored, 600);
+        label = DOC_LABEL[p.docType] || "證件";
+        const put = (id, v) => { v = String(v || "").trim(); if (v) q(id).value = v; };
+        put("pName", p.name); put("pBirth", fmtBirthFor(PROF.team, p.birthday));
+        if (p.docType !== "license") put("pAddress", p.address);
+        if (p.gender && /[男女]/.test(p.gender)) q("pGender").value = p.gender.includes("男") ? "男" : "女";
+        if (p.idNumber && /[A-Z][0-9A-Z][0-9]{8}/i.test(p.idNumber.replace(/\s/g, ""))) q("pIdNo").value = p.idNumber.replace(/\s/g, "").toUpperCase();
+        put("pOwner", p.owner); put("pPlate", (p.plate || "").toUpperCase()); put("pModel", p.model); put("pMfg", toWesternDate(p.mfgDate, true));
+        put("pCc", p.cc); put("pIssue", p.issueDate); put("pEngine", p.engineNo); put("pChassis", p.chassisNo);
+        q("pMsg").textContent = `已讀到「${label}」並填入，請核對後按儲存`;
+      } catch (e) { q("pMsg").textContent = "辨識失敗（照片仍會保存）：" + e.message; }
+      PROF.photos.push({ label, data: stored }); renderPh();
+    }
+  };
+  q("pSave").addEventListener("click", async () => {
+    const btn = q("pSave"); btn.disabled = true; btn.textContent = "儲存中…";
+    const data = { team: PROF.team, recordId: PROF.id, pSource: PROF.source, updatedAt: FV.serverTimestamp() };
+    PF.forEach(([k]) => data[k] = q(k).value.trim());
+    ["pReferrer", "pNote"].forEach(k => data[k] = q(k).value.trim());
+    data.pIdNo = data.pIdNo.toUpperCase(); data.pBirth = fmtBirthFor(PROF.team, data.pBirth); data.pMfg = toWesternDate(data.pMfg, true);
+    try {
+      const ref = profilesCol.doc(PROF.id);
+      await ref.set(data, { merge: true });
+      for (const pid of PROF.deleted) await ref.collection("photos").doc(pid).delete();
+      for (const p of PROF.photos.filter(x => !x.id)) { const a = await ref.collection("photos").add({ team: PROF.team, label: p.label, data: p.data, createdAt: FV.serverTimestamp() }); p.id = a.id; }
+      PROF.deleted = [];
+      await recordsCol.doc(PROF.id).update({ hasProfile: true });
+      toast("資料卡已儲存");
+    } catch (e) { alert("儲存失敗：" + e.message); }
+    btn.disabled = false; btn.textContent = "儲存資料卡";
+  });
+  renderSrc();
+  try {
+    const snap = await profilesCol.doc(r.id).get();
+    if (!PROF || PROF.id !== r.id) return;
+    if (snap.exists) {
+      const d = snap.data();
+      PF.forEach(([k]) => { if (d[k] !== undefined && q(k)) q(k).value = d[k]; });
+      ["pReferrer", "pNote"].forEach(k => { if (d[k] !== undefined) q(k).value = d[k]; });
+      q("pBirth").value = fmtBirthFor(PROF.team, d.pBirth); q("pMfg").value = toWesternDate(d.pMfg, true);
+      PROF.source = d.pSource || ""; renderSrc();
+    }
+    const ps = await profilesCol.doc(r.id).collection("photos").where("team", "==", PROF.team).get();
+    PROF.photos = ps.docs.map(x => ({ id: x.id, label: x.data().label || "照片", data: x.data().data, at: x.data().createdAt })).sort((a, b) => (a.at?.seconds || 0) - (b.at?.seconds || 0));
+  } catch (e) { q("pMsg").textContent = "資料卡讀取失敗：" + e.message; }
+  renderPh();
+}
+$("profCamInput").addEventListener("change", (e) => PROF && PROF.handle(Array.from(e.target.files || [])));
+$("profAlbumInput").addEventListener("change", (e) => PROF && PROF.handle(Array.from(e.target.files || [])));
+
+// 投保內容
+function tabCoverage(body, r) {
+  const cov = r.coverage || {}, cs = compState(r);
+  body.innerHTML = `<div class="row" style="justify-content:space-between"><span class="sec" id="covCount"></span><span class="muted" style="font-size:12px">${!cs.has ? "強制險：未含" : cs.aligned ? "強制險：有（已切齊）" : `強制險：有（未切齊${cs.compStart ? "，" + fmtRocMD(cs.compStart) + " 起保" : ""}）`}</span></div>
+    <div class="check-list" id="covList">${COVERAGE_ITEMS.map(it => {
+      const v = cov[it.key] || {};
+      return `<div class="cov-row"><label class="nm"><input type="checkbox" data-k="${it.key}" ${v.on ? "checked" : ""}>${it.name}</label>
+        ${it.hasType ? `<select class="inp" data-t="${it.key}" aria-label="式別">${["", ...BODY_TYPES].map(t => `<option value="${t}" ${v.type === t ? "selected" : ""}>${t || "式別"}</option>`).join("")}</select>` : ""}
+        <input class="inp" data-a="${it.key}" value="${escHtml(v.amount || "")}" placeholder="${it.ph}" aria-label="${it.name}保額"></div>`;
+    }).join("")}</div>
+    <label class="field"><span>投保備註</span><input class="inp" id="covNote" value="${escHtml(r.coverageNote || "")}" placeholder="例：明年考慮加竊盜險"></label>
+    <div class="modal-acts"><button type="button" class="btn" id="covSave">儲存</button></div>`;
+  const read = () => {
+    const out = {};
+    COVERAGE_ITEMS.forEach(it => {
+      if (!body.querySelector(`[data-k="${it.key}"]`).checked) return;
+      const o = { on: true, amount: body.querySelector(`[data-a="${it.key}"]`).value.trim() };
+      if (it.hasType) o.type = body.querySelector(`[data-t="${it.key}"]`).value;
+      out[it.key] = o;
+    });
+    return out;
+  };
+  const upd = () => { body.querySelector("#covCount").textContent = `已投保 ${coverageCount(read())} 項`; };
+  body.querySelector("#covList").addEventListener("input", (e) => {
+    if (e.target.dataset.a && e.target.value.trim()) body.querySelector(`[data-k="${e.target.dataset.a}"]`).checked = true;
+    upd();
+  });
+  body.querySelector("#covList").addEventListener("change", upd);
+  body.querySelector("#covSave").addEventListener("click", async () => {
+    const c = read();
+    try { await recordsCol.doc(r.id).update({ coverage: c, coverageCount: coverageCount(c), coverageNote: body.querySelector("#covNote").value.trim() }); toast("投保內容已儲存"); }
+    catch (e) { alert("儲存失敗：" + e.message); }
+  });
+  upd();
+}
+
+// 照片
+function tabPhotos(body, r) {
+  let list = [...photosOf(r)];
+  const draw = () => {
+    body.innerHTML = `<div class="sec">保單照片（點開放大）</div><div class="photos">${list.map((p, i) => `<div class="thumb" style="width:110px;height:140px"><img src="${p}" data-i="${i}" alt="保單照片 ${i + 1}"><button type="button" class="del" data-del="${i}" aria-label="刪除">×</button></div>`).join("")}<button type="button" class="add-thumb" style="width:110px;height:140px" id="phAdd">＋ 新增</button></div>
+      <div class="muted" style="font-size:12px">一筆資料最多約 1MB，照片太多時存檔會自動移除最舊的。</div>
+      <div class="modal-acts"><button type="button" class="btn" id="phSave">儲存照片</button></div>`;
+  };
+  draw();
+  body.onclick = async (e) => {
+    const d = e.target.closest("[data-del]"); if (d) { list.splice(Number(d.dataset.del), 1); draw(); return; }
+    const img = e.target.closest("img[data-i]"); if (img) { openLightbox(list, Number(img.dataset.i)); return; }
+    if (e.target.closest("#phAdd")) pickPhotos((l) => { list.push(...l); draw(); });
+    if (e.target.closest("#phSave")) {
+      const cur = byId(r.id) || r;
+      while (list.length > 1 && JSON.stringify({ ...cur, photos: list }).length > 900000) list.shift();
+      try { await recordsCol.doc(r.id).update({ photos: list }); toast("照片已儲存"); draw(); } catch (err) { alert("儲存失敗：" + err.message); }
+    }
+  };
+}
+function tabLog(body, r) {
+  const t = (x) => x && x.toDate ? x.toDate().toLocaleString("zh-TW", { hour12: false }) : "—";
+  body.onclick = null;
+  body.innerHTML = `<div class="check-list">
+    <label>建立時間<span class="muted">${t(r.createdAt)}</span></label>
+    <label>最近一次續保／更新<span class="muted">${t(r.renewedAt)}</span></label>
+    <label>最近一次通知<span class="muted">${t(r.notifiedAt)}${notifiedThisTerm(r) ? "（這期已通知）" : ""}</span></label>
+    <label>起保日<span class="muted">${fmtYMD(r.startDate) || "—"}</span></label>
+    <label>到期日<span class="muted">${fmtYMD(dueDate(r)) || "—"}</span></label>
+    <label>到期提醒<span class="muted">${remindLabel(remindOf(r))}</span></label>
+    <label>客戶群<span class="muted">${TEAM_LABELS[r.team] || r.team || "—"}</span></label></div>
+    <div class="sec">備註</div><div style="font-size:14px;color:#cbd5e1;white-space:pre-wrap">${escHtml(r.note || r.coverageDetails || "（沒有備註）")}</div>`;
+}
+
+// ---------- 續保（已繳費） ----------
+function openRenew(id) {
+  const r = byId(id); if (!r) return;
+  const next = dueDate(r) || "";
+  const L = openLayer("modal", `${head("確認已繳費", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · ${escHtml(r.company || "")}`)}
+    <div class="g2"><label class="field"><span>新起保日（已自動 +1 年）</span><input class="inp" type="date" id="rnDate" value="${next}"></label>
+    <label class="field"><span>新年度保費</span><input class="inp" type="number" inputmode="numeric" id="rnFee" value="${recordFee(r) || ""}"></label></div>
+    <label class="field"><span>備註</span><input class="inp" id="rnNote" value="${new Date().getFullYear()}已繳費完成"></label>
+    <div class="row" style="font-size:13px;color:#cbd5e1;flex-wrap:wrap;gap:14px"><span class="row">${BELL} 下次提醒沿用：${remindLabel(remindOf(r))}</span><label class="row"><input type="checkbox" id="rnPhoto">順便拍新保單存檔</label></div>
+    <div class="modal-acts"><button type="button" class="btn2" data-close>取消</button><button type="button" class="btn btn-green" id="rnOk">確定已繳費</button></div>`);
+  L.el.querySelector("#rnOk").addEventListener("click", async () => {
+    const d = L.el.querySelector("#rnDate").value, fee = Number(L.el.querySelector("#rnFee").value) || 0;
+    if (!d) { toast("請填新起保日"); return; }
+    const withPhoto = L.el.querySelector("#rnPhoto").checked;
+    try {
+      await recordsCol.doc(id).update({ startDate: d, expiryDate: d, fee, premium: fee, note: L.el.querySelector("#rnNote").value.trim(), renewedAt: FV.serverTimestamp() });
+      closeLayer(L); toast("已繳費，已展延 1 年");
+      if (withPhoto) pickPhotos(async (list) => {
+        const cur = byId(id); const merged = photosOf(cur).concat(list);
+        while (merged.length > 1 && JSON.stringify({ ...cur, photos: merged }).length > 900000) merged.shift();
+        try { await recordsCol.doc(id).update({ photos: merged }); toast("新保單照片已保存"); } catch (e) { alert("照片儲存失敗：" + e.message); }
+      });
+    } catch (e) { alert("更新失敗：" + e.message); }
+  });
+}
+
+// ---------- 續保通知 ----------
+function openNotice(id) {
+  const r = byId(id); if (!r) return;
+  let lang = noticeLangOf(r, S.team);
+  const L = openLayer("modal", `${head("續保通知", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · ${fmtMD(dueDate(r))} 到期`)}
+    <div class="row"><div class="seg" id="ntLang"><button type="button" data-l="zh">中文</button><button type="button" data-l="vi">越南文</button></div><span class="muted" style="font-size:12px;margin-left:auto">可直接修改文字</span></div>
+    <textarea class="inp" id="ntText" rows="8" aria-label="通知內容"></textarea>
+    <label class="row" style="font-size:14px;color:#cbd5e1"><input type="checkbox" id="ntMark" checked>記錄為「已通知」（清單上會顯示通知日期）</label>
+    <div class="modal-acts"><button type="button" class="btn2" id="ntCopy">複製文字</button><button type="button" class="btn btn-line" id="ntLine">傳到 LINE</button></div>`);
+  const ta = L.el.querySelector("#ntText");
+  const draw = () => { ta.value = buildNotice(r, lang); L.el.querySelectorAll("#ntLang button").forEach(b => b.classList.toggle("on", b.dataset.l === lang)); };
+  L.el.querySelector("#ntLang").addEventListener("click", (e) => { const b = e.target.closest("[data-l]"); if (b) { lang = b.dataset.l; draw(); } });
+  draw();
+  const mark = async () => { if (L.el.querySelector("#ntMark").checked) { try { await recordsCol.doc(id).update({ notifiedAt: FV.serverTimestamp(), notifiedFor: dueDate(r) }); } catch (e) {} } };
+  L.el.querySelector("#ntCopy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(ta.value); } catch (e) { ta.select(); document.execCommand("copy"); }
+    await mark(); closeLayer(L); toast(`已複製【${r.clientName || r.plateNumber}】續保通知`);
+  });
+  L.el.querySelector("#ntLine").addEventListener("click", async () => {
+    const url = "https://line.me/R/share?text=" + encodeURIComponent(ta.value);
+    window.open(url, "_blank");
+    await mark(); closeLayer(L);
+  });
+}
+
+// ---------- 刪除 ----------
+async function deleteRecord(id) {
+  const r = byId(id); if (!r) return;
+  if (!(await confirmBox(`刪除 ${r.clientName || ""} ${r.plateNumber || ""}？`, "這筆資料和它的保單照片會被刪除，無法復原。", "確定刪除", true))) return;
+  try { await recordsCol.doc(id).delete(); closeAll("drawer"); toast("已刪除"); } catch (e) { alert("刪除失敗：" + e.message); }
+}
+
+// ---------- 到期提醒設定 ----------
+function openRemind({ list, title, sub, onSave }) {
+  const sel = new Set(list || DEFAULT_REMIND);
+  const L = openLayer("modal", `${head(title || "到期提醒", sub || "")}
+    <div class="check-list" id="rmList"></div>
+    <div class="row" style="align-items:flex-end"><label class="field" style="flex:1"><span>自訂：提前</span><span class="row"><input class="inp" type="number" min="0" max="365" id="rmN" style="width:80px" placeholder="10"><select class="inp" id="rmU" style="width:90px"><option value="1">天</option><option value="7">週</option><option value="30">個月</option></select></span></label><button type="button" class="btn2" id="rmAdd">加入</button></div>
+    <div class="muted" style="font-size:12px;line-height:1.6">可以勾選多個，例如「前 1 週」加「前 1 天」。每天早上 9 點左右推播到你和助理有開推播的手機。</div>
+    <label class="row" style="font-size:14px;color:#cbd5e1"><input type="checkbox" id="rmDef">設為新客戶的預設</label>
+    <div class="modal-acts"><button type="button" class="btn2" data-close>取消</button><button type="button" class="btn" id="rmOk">完成</button></div>`);
+  const draw = () => {
+    const opts = new Map(REMIND_OPTIONS); [...sel].forEach(n => { if (!opts.has(n)) opts.set(n, remindLabel([n])); });
+    L.el.querySelector("#rmList").innerHTML = [...opts.entries()].sort((a, b) => a[0] - b[0]).map(([n, l]) => `<label><span>${l}</span><input type="checkbox" data-n="${n}" ${sel.has(n) ? "checked" : ""}></label>`).join("");
+  };
+  draw();
+  L.el.querySelector("#rmList").addEventListener("change", (e) => { const n = Number(e.target.dataset.n); e.target.checked ? sel.add(n) : sel.delete(n); });
+  L.el.querySelector("#rmAdd").addEventListener("click", () => { const n = Number(L.el.querySelector("#rmN").value) * Number(L.el.querySelector("#rmU").value); if (n >= 0 && n <= 365 && L.el.querySelector("#rmN").value !== "") { sel.add(n); L.el.querySelector("#rmN").value = ""; draw(); } });
+  L.el.querySelector("#rmOk").addEventListener("click", async () => {
+    const l = [...sel].sort((a, b) => b - a);
+    if (!l.length) { toast("至少要選一個提醒時間"); return; }
+    if (L.el.querySelector("#rmDef").checked) {
+      localStorage.setItem("CAR_DEFAULT_REMIND", JSON.stringify(l));
+      try { await db.collection("userPrefs").doc(S.user.uid).set({ email: S.user.email, defaultRemind: l, updatedAt: FV.serverTimestamp() }, { merge: true }); } catch (e) {}
+    }
+    closeLayer(L); onSave && onSave(l);
+  });
+}
+
+// ---------- 提醒中心 ----------
+$("alertsBtn").addEventListener("click", openAlerts);
+function openAlerts() {
+  const today = todayIso();
+  const list = S.records.filter(r => isAlerting(r, today)).sort((a, b) => daysLeft(a, today) - daysLeft(b, today));
+  const L = openLayer("popover", `<div class="row" style="justify-content:space-between;padding:14px 16px"><b style="font-size:16px">提醒中心</b><button type="button" class="x-btn" data-close aria-label="關閉">×</button></div>
+    ${list.length ? list.map(r => { const n = daysLeft(r, today), done = notifiedThisTerm(r); return `<div class="alert-item" data-id="${r.id}"><span class="dot ${done ? "" : "on"}"></span><div style="flex:1;cursor:pointer" data-open><div style="font-size:14px;font-weight:700">${escHtml(r.clientName || "")} ${escHtml(r.plateNumber || "")} ${dueLabel(n)}</div><div class="muted" style="font-size:12px;margin-top:2px">${remindLabel(remindOf(r))}提醒 · ${done ? "已通知" : "尚未通知"}</div></div><button type="button" class="btn2 btn-sm" data-nt>傳通知</button></div>`; }).join("") : '<div class="empty">目前沒有需要提醒的客戶</div>'}
+    <div class="row" style="justify-content:space-between;padding:12px 16px;border-top:1px solid rgba(255,255,255,.06);font-size:13px;flex-wrap:wrap"><span class="muted" id="pushLine">推播狀態檢查中…</span><button type="button" class="btn2 btn-sm" id="pushGo">設定推播</button></div>`);
+  L.el.addEventListener("click", (e) => {
+    const it = e.target.closest(".alert-item"); if (!it) return;
+    if (e.target.closest("[data-nt]")) openNotice(it.dataset.id); else if (e.target.closest("[data-open]")) { closeLayer(L); openDrawer(it.dataset.id); }
+  });
+  L.el.querySelector("#pushGo").addEventListener("click", () => { closeLayer(L); openSettings("push"); });
+  pushStatus().then(s => { const el = L.el.querySelector("#pushLine"); if (el) el.textContent = s.text; });
+}
+
+// ---------- 手機推播 ----------
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+function urlB64ToUint8(b64) { const p = "=".repeat((4 - b64.length % 4) % 4); const s = atob((b64 + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from([...s].map(c => c.charCodeAt(0))); }
+async function subHash(endpoint) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint)); return [...new Uint8Array(b)].slice(0, 16).map(x => x.toString(16).padStart(2, "0")).join(""); }
+async function pushStatus() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return { ok: false, text: isIOS && !standalone ? "iPhone 要先「加入主畫面」，從主畫面打開才能開推播" : "這個瀏覽器不支援推播" };
+  if (Notification.permission === "denied") return { ok: false, text: "通知被關掉了，請到手機設定 › 通知 打開" };
+  try {
+    const reg = await navigator.serviceWorker.getRegistration("/");
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) return { ok: true, on: true, text: "這台裝置已開啟推播（每天早上 9 點左右）" };
+  } catch (e) {}
+  return { ok: true, on: false, text: "這台裝置還沒開啟推播" };
+}
+async function enablePush(teamsWanted) {
+  const st = await pushStatus(); if (!st.ok) { alert(st.text); return false; }
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") { alert("沒有允許通知，無法推播"); return false; }
+  const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  await navigator.serviceWorker.ready;
+  const kr = await fetch("/api/push-key").then(r => r.json()).catch(() => ({}));
+  if (!kr.publicKey) { alert("推播後台還沒設定完成（" + (kr.error || "無法取得金鑰") + "），請聯絡管理者"); return false; }
+  let sub = await reg.pushManager.getSubscription();
+  if (sub) { try { await sub.unsubscribe(); } catch (e) {} }
+  sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8(kr.publicKey) });
+  const id = await subHash(sub.endpoint);
+  await db.collection("pushSubs").doc(id).set({ uid: S.user.uid, email: S.user.email, sub: JSON.parse(JSON.stringify(sub)), teams: teamsWanted, ua: navigator.userAgent.slice(0, 200), updatedAt: FV.serverTimestamp() });
+  localStorage.setItem("CAR_PUSH_TEAMS", JSON.stringify(teamsWanted));
+  return true;
+}
+async function disablePush() {
+  const reg = await navigator.serviceWorker.getRegistration("/"); const sub = reg && await reg.pushManager.getSubscription();
+  if (!sub) return;
+  try { await db.collection("pushSubs").doc(await subHash(sub.endpoint)).delete(); } catch (e) {}
+  await sub.unsubscribe();
+}
+async function testPush() {
+  const token = await S.user.getIdToken();
+  const r = await fetch("/api/push-test", { method: "POST", headers: { Authorization: "Bearer " + token } }).then(x => x.json()).catch(e => ({ error: e.message }));
+  if (r.sent) toast(`已送出測試推播到 ${r.sent} 台裝置`); else alert("測試推播失敗：" + (r.error || "沒有已開啟推播的裝置"));
+}
+function pushTeamsDefault() {
+  try { const v = JSON.parse(localStorage.getItem("CAR_PUSH_TEAMS") || "null"); if (Array.isArray(v) && v.length) return v; } catch (e) {}
+  return S.isOwner ? ["beetle"] : S.teams.slice();
+}
+
+// ---------- 選單與設定 ----------
+$("settingsBtn").addEventListener("click", () => openSettings());
+$("backOldBtn").addEventListener("click", openSwitchBack);
+async function openSettings(focus) {
+  const u = S.user; if (!u) return;
+  const ptDefault = pushTeamsDefault();
+  const L = openLayer("modal", `${head("選單與設定")}
+    <div class="row" style="gap:12px"><div style="width:44px;height:44px;border-radius:22px;background:#4f46e5;display:flex;align-items:center;justify-content:center;font-weight:800">${escHtml((PEOPLE[u.email] || u.displayName || "我").slice(0, 1))}</div>
+      <div style="flex:1;min-width:0"><div style="font-weight:800">${escHtml(PEOPLE[u.email] || u.displayName || "")}</div><div class="muted" style="font-size:12px;overflow:hidden;text-overflow:ellipsis">${escHtml(u.email)}</div></div><button type="button" class="btn2 btn-sm" id="stLogout">登出</button></div>
+    <div>
+      ${S.teams.length > 1 ? `<div class="set-row"><span>目前客戶群</span><select class="inp" id="stTeam" style="width:200px">${S.teams.map(t => `<option value="${t}" ${t === S.team ? "selected" : ""}>${TEAM_LABELS[t]}</option>`).join("")}</select></div>` : ""}
+      <div class="set-row"><span>介面版本</span><span class="row"><button type="button" class="btn btn-sm">新版</button><button type="button" class="btn2 btn-sm" id="stOld">切回舊版</button></span></div>
+      <div class="set-row"><span>新客戶預設提醒</span><button type="button" class="btn2 btn-sm" id="stRemind">${remindLabel(defaultRemind())} ›</button></div>
+      <div class="set-row" id="stPushRow"><span>手機推播<div class="muted" style="font-size:12px" id="stPushTxt">檢查中…</div></span><span class="row"><button type="button" class="btn2 btn-sm" id="stPushTest">測試</button><button type="button" class="btn btn-sm" id="stPush">開啟推播</button></span></div>
+      ${S.teams.length > 1 ? `<div class="set-row"><span>要收到哪些客戶群的推播</span><span class="row" style="flex-wrap:wrap" id="stPushTeams">${S.teams.map(t => `<label class="row" style="font-size:13px"><input type="checkbox" value="${t}" ${ptDefault.includes(t) ? "checked" : ""}>${TEAM_LABELS[t]}</label>`).join("")}</span></div>` : ""}
+      <div class="set-row"><span>推估收入比例</span><span class="row"><input class="inp" type="number" id="stRate" value="${S.rate}" style="width:80px;text-align:center">%</span></div>
+      <div class="set-row"><span>AI 金鑰${S.sharedKey ? "（大家共用）" : ""}</span><button type="button" class="btn2 btn-sm" id="stKey">${apiKey() ? "更換金鑰" : "設定金鑰"}</button></div>
+      <div class="set-row"><span>資料</span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stImport">匯入</button><button type="button" class="btn2 btn-sm" id="stExport">匯出 CSV</button><button type="button" class="btn2 btn-sm btn-ghost-red" id="stClear">清除全部</button></span></div>
+      ${S.isOwner ? `<div class="set-row"><span>老闆專用<div class="muted" style="font-size:12px">只有你看得到</div></span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stStats">新舊版使用統計</button></span></div>` : ""}
+    </div>`);
+  const q = (id) => L.el.querySelector("#" + id);
+  q("stLogout").addEventListener("click", async () => { if (await confirmBox("登出", "確定要登出嗎？", "登出")) { closeLayer(L); auth.signOut(); } });
+  if (q("stTeam")) q("stTeam").addEventListener("change", (e) => switchTeam(e.target.value));
+  q("stOld").addEventListener("click", () => { closeLayer(L); openSwitchBack(); });
+  q("stRemind").addEventListener("click", () => openRemind({ list: defaultRemind(), title: "新客戶預設提醒", onSave: async (l) => {
+    localStorage.setItem("CAR_DEFAULT_REMIND", JSON.stringify(l)); q("stRemind").textContent = remindLabel(l) + " ›";
+    try { await db.collection("userPrefs").doc(S.user.uid).set({ email: S.user.email, defaultRemind: l, updatedAt: FV.serverTimestamp() }, { merge: true }); } catch (e) {}
+    if (FORM.mode === "manual" && !FORM.dirty) { FORM.remind = l; renderRemindLbl(); }
+  } }));
+  const wanted = () => q("stPushTeams") ? [...q("stPushTeams").querySelectorAll("input:checked")].map(i => i.value) : S.teams.slice();
+  const refreshPush = async () => { const s = await pushStatus(); q("stPushTxt").textContent = s.text; q("stPush").textContent = s.on ? "關閉推播" : "開啟推播"; q("stPush").dataset.on = s.on ? "1" : ""; q("stPush").disabled = !s.ok; q("stPushTest").disabled = !s.on; };
+  refreshPush();
+  q("stPush").addEventListener("click", async () => {
+    q("stPush").disabled = true;
+    try { if (q("stPush").dataset.on) { await disablePush(); toast("已關閉這台裝置的推播"); } else if (await enablePush(wanted())) toast("推播已開啟"); }
+    catch (e) { alert("推播設定失敗：" + e.message); }
+    refreshPush();
+  });
+  if (q("stPushTeams")) q("stPushTeams").addEventListener("change", async () => {
+    const t = wanted(); localStorage.setItem("CAR_PUSH_TEAMS", JSON.stringify(t));
+    const s = await pushStatus(); if (s.on) { try { await enablePush(t); toast("推播客戶群已更新"); } catch (e) {} }
+  });
+  q("stPushTest").addEventListener("click", testPush);
+  q("stRate").addEventListener("change", (e) => { const v = Number(e.target.value); if (v > 0 && v < 100) { S.rate = v; localStorage.setItem("CAR_RATE", String(v)); render(); } });
+  q("stKey").addEventListener("click", async () => {
+    const v = prompt("貼上 Google Gemini API 金鑰（老闆設定的會變成大家共用）", apiKey());
+    if (v === null) return;
+    const k = v.trim(); localStorage.setItem("GEMINI_API_KEY", k);
+    if (k) { try { await db.doc("config/gemini").set({ key: k, updatedAt: FV.serverTimestamp() }); S.sharedKey = k; toast("已設為大家共用的金鑰"); } catch (e) { toast("金鑰存在這台裝置（只有老闆能設共用金鑰）"); } }
+  });
+  q("stImport").addEventListener("click", () => { $("csvInput").value = ""; $("csvInput").click(); });
+  q("stExport").addEventListener("click", () => {
+    if (!S.records.length) { toast("沒有資料可以匯出"); return; }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([exportCsv(S.records)], { type: "text/csv;charset=utf-8;" }));
+    a.download = `客戶車險名冊_${todayIso()}.csv`; a.click();
+  });
+  q("stClear").addEventListener("click", async () => {
+    const name = TEAM_LABELS[S.team];
+    if (!(await confirmBox("清除全部資料", `會刪掉「${escHtml(name)}」全部 ${S.records.length} 筆車險資料，無法復原。`, "我確定要清除", true))) return;
+    if (prompt(`請輸入「${name}」確認清除`) !== name) { toast("沒有清除"); return; }
+    const snap = await recordsCol.where("team", "==", S.team).get();
+    for (let i = 0; i < snap.docs.length; i += 400) { const b = db.batch(); snap.docs.slice(i, i + 400).forEach(d => b.delete(d.ref)); await b.commit(); }
+    toast("已清除");
+  });
+  if (q("stStats")) q("stStats").addEventListener("click", () => openStats());
+  if (focus === "push") q("stPushRow").scrollIntoView({ block: "center" });
+}
+
+// ---------- 匯入 ----------
+$("csvInput").addEventListener("change", (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => openImport(planImport(String(rd.result || ""), S.records));
+  rd.readAsText(f);
+});
+function openImport(plan) {
+  if (!plan.length) { alert("檔案裡沒有看得懂的資料"); return; }
+  const n = { add: 0, update: 0, skip: 0 }; plan.forEach(x => n[x.action]++);
+  const tag = { add: '<span class="chip chip-green">新增</span>', update: '<span class="chip chip-blue">更新</span>', skip: '<span class="chip chip-gray">略過</span>' };
+  const go = n.add + n.update;
+  const L = openLayer("wide", `${head("匯入預覽", `匯入到：${escHtml(TEAM_LABELS[S.team])}｜新增 ${n.add}、更新 ${n.update}、略過 ${n.skip}`)}
+    <div class="muted" style="font-size:13px">同車牌同起保日會略過；同車牌但日期較新的當作續保更新；身分證、電話等會存進資料卡。</div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>動作</th><th>姓名</th><th>車牌</th><th>起保日</th><th>保費</th><th>車種</th><th>提醒</th></tr></thead><tbody>
+    ${plan.map(x => `<tr style="${x.action === "skip" ? "opacity:.55" : ""}"><td>${tag[x.action]}</td><td>${escHtml(x.record.clientName || "—")}</td><td class="mono">${escHtml(x.record.plateNumber)}</td><td>${escHtml(fmtYMD(x.record.startDate))}</td><td>${x.record.fee || ""}</td><td>${escHtml((x.record.vehicleType || "").replace(/ .*/, ""))}</td><td style="color:#fbbf24;font-size:12px">${escHtml([x.reason, ...x.warns].filter(Boolean).join("、"))}</td></tr>`).join("")}
+    </tbody></table></div>
+    <div class="modal-acts"><button type="button" class="btn2" data-close>取消</button><button type="button" class="btn" id="impGo" ${go ? "" : "disabled"}>${go ? `匯入 ${go} 筆` : "沒有要匯入的資料"}</button></div>`);
+  L.el.querySelector("#impGo").addEventListener("click", async () => {
+    const btn = L.el.querySelector("#impGo"); btn.disabled = true;
+    const team = S.team, todo = plan.filter(x => x.action !== "skip"); let ok = 0, fail = 0;
+    for (const x of todo) {
+      btn.textContent = `匯入中… ${ok + fail + 1}/${todo.length}`;
+      try {
+        let id = x.existId;
+        const extra = x.profile ? { hasProfile: true } : {};
+        if (x.action === "update") await recordsCol.doc(id).update({ ...x.record, ...extra, renewedAt: FV.serverTimestamp() });
+        else id = (await recordsCol.add({ ...x.record, ...extra, team, createdAt: FV.serverTimestamp() })).id;
+        if (x.profile) {
+          const p = {}; Object.entries(x.profile).forEach(([k, v]) => { if (v) p[k] = v; });
+          await profilesCol.doc(id).set({ ...p, team, recordId: id, updatedAt: FV.serverTimestamp() }, { merge: true });
+        }
+        ok++;
+      } catch (e) { console.error(e); fail++; }
+    }
+    closeLayer(L); alert(`匯入完成：成功 ${ok} 筆${fail ? `，失敗 ${fail} 筆` : ""}`);
+  });
+}
+
+// ---------- 照片放大 ----------
+function openLightbox(list, idx) {
+  if (!list || !list.length) return;
+  let i = idx || 0;
+  const el = document.createElement("div"); el.className = "lightbox"; el.setAttribute("role", "dialog");
+  const draw = () => {
+    el.innerHTML = `<div class="muted" style="font-size:13px">第 ${i + 1} / ${list.length} 張</div>
+      <div class="row" style="gap:14px">${list.length > 1 ? '<button type="button" class="btn2" data-p aria-label="上一張" style="width:48px;padding:0;font-size:22px">‹</button>' : ""}<img class="main" src="${list[i]}" alt="照片"> ${list.length > 1 ? '<button type="button" class="btn2" data-n aria-label="下一張" style="width:48px;padding:0;font-size:22px">›</button>' : ""}</div>
+      ${list.length > 1 ? `<div class="thumbs">${list.map((p, k) => `<img src="${p}" data-k="${k}" class="${k === i ? "on" : ""}" alt="">`).join("")}</div>` : ""}
+      <div class="row"><button type="button" class="btn2" data-o>看原始大小</button><button type="button" class="btn" data-x>關閉</button></div>`;
+  };
+  draw(); document.body.appendChild(el);
+  const close = () => { el.remove(); document.removeEventListener("keydown", key); };
+  const key = (e) => { if (e.key === "Escape") close(); if (e.key === "ArrowLeft") { i = (i - 1 + list.length) % list.length; draw(); } if (e.key === "ArrowRight") { i = (i + 1) % list.length; draw(); } };
+  document.addEventListener("keydown", key);
+  el.addEventListener("click", (e) => {
+    if (e.target.closest("[data-x]") || e.target === el) close();
+    else if (e.target.closest("[data-p]")) { i = (i - 1 + list.length) % list.length; draw(); }
+    else if (e.target.closest("[data-n]")) { i = (i + 1) % list.length; draw(); }
+    else if (e.target.dataset.k) { i = Number(e.target.dataset.k); draw(); }
+    else if (e.target.closest("[data-o]")) { const img = el.querySelector("img.main"); img.style.maxWidth = img.style.maxWidth ? "" : "none"; img.style.maxHeight = img.style.maxHeight ? "" : "none"; el.style.overflow = "auto"; el.style.justifyContent = "flex-start"; }
+  });
+}
+
+// ---------- 切回舊版 ----------
+function openSwitchBack() {
+  const reasons = ["找不到功能", "不習慣", "比較慢", "有錯誤", "其他"]; const sel = new Set();
+  const L = openLayer("modal", `${head("要切回舊版嗎？", "資料兩邊共用，隨時可以再換回新版")}
+    <div class="muted" style="font-size:13px">可以告訴我們原因（選填），幫助改善新版：</div>
+    <div class="row" style="flex-wrap:wrap" id="sbR">${reasons.map(r => `<button type="button" class="pill" data-r="${r}">${r}</button>`).join("")}</div>
+    <input class="inp" id="sbNote" placeholder="想說的話（選填）">
+    <div class="modal-acts"><button type="button" class="btn2" data-close>留在新版</button><button type="button" class="btn" id="sbGo">切回舊版</button></div>`);
+  L.el.querySelector("#sbR").addEventListener("click", (e) => { const b = e.target.closest("[data-r]"); if (!b) return; sel.has(b.dataset.r) ? sel.delete(b.dataset.r) : sel.add(b.dataset.r); b.classList.toggle("on"); });
+  L.el.querySelector("#sbGo").addEventListener("click", async () => {
+    L.el.querySelector("#sbGo").disabled = true;
+    await UISwitch.savePref("old", { reasons: [...sel], note: L.el.querySelector("#sbNote").value.trim() });
+    UISwitch.go("old");
+  });
+}
+
+// ---------- 新舊版使用統計（老闆） ----------
+async function openStats(days) {
+  days = days || 30;
+  const L = openLayer("wide", `${head("新舊版使用統計", "只有老闆看得到")}<div id="stBody" class="muted">讀取中…</div>`);
+  const body = L.el.querySelector("#stBody");
+  try {
+    const since = new Date(Date.now() - days * 86400000);
+    const [us, ps, fb, cfgD] = await Promise.all([
+      db.collection("usage").where("at", ">=", since).get(),
+      db.collection("userPrefs").get(),
+      db.collection("uiFeedback").where("at", ">=", since).get(),
+      db.doc("config/ui").get()
+    ]);
+    const cfg = cfgD.exists ? cfgD.data() : {};
+    const P = {};
+    const who = (email) => P[email] = P[email] || { email, name: PEOPLE[email] || email.split("@")[0], ui: "", newN: 0, oldN: 0, ai: 0, ms: 0, changed: 0, fields: 0, reasons: [] };
+    ps.docs.forEach(d => { const x = d.data(); if (x.email) who(x.email).ui = x.ui || ""; });
+    us.docs.forEach(d => {
+      const x = d.data(); if (!x.email) return; const p = who(x.email);
+      if (x.kind === "ai") { p.ai++; p.ms += x.ms || 0; p.changed += x.changed || 0; p.fields += x.fields || 0; }
+      else if (x.ui === "new") p.newN++; else p.oldN++;
+    });
+    fb.docs.forEach(d => { const x = d.data(); if (x.email && x.to === "old") who(x.email).reasons.push([...(x.reasons || []), x.note].filter(Boolean).join("、") || "（沒寫原因）"); });
+    const rows = Object.values(P).sort((a, b) => (b.newN + b.oldN) - (a.newN + a.oldN));
+    const tn = rows.reduce((t, p) => t + p.newN, 0), to = rows.reduce((t, p) => t + p.oldN, 0);
+    const chosenNew = rows.filter(p => p.ui === "new").length;
+    const aiN = rows.reduce((t, p) => t + p.ai, 0), aiMs = rows.reduce((t, p) => t + p.ms, 0);
+    const fields = rows.reduce((t, p) => t + p.fields, 0), changed = rows.reduce((t, p) => t + p.changed, 0);
+    const pct = (a, b) => b ? Math.round(a * 100 / b) + "%" : "—";
+    body.className = "";
+    body.innerHTML = `<div class="row" style="justify-content:flex-end"><div class="seg" id="stDays">${[7, 30, 90].map(d => `<button type="button" data-d="${d}" class="${d === days ? "on" : ""}">${d} 天</button>`).join("")}</div></div>
+      <div class="kpis" style="margin-top:10px">
+        <div class="tile"><div class="t">目前選新版的人</div><div class="v">${chosenNew} / ${rows.filter(p => p.ui).length}</div></div>
+        <div class="tile"><div class="t">新版開啟次數</div><div class="v">${tn}</div><div class="muted" style="font-size:12px">佔全部 ${pct(tn, tn + to)}</div></div>
+        <div class="tile"><div class="t">舊版開啟次數</div><div class="v">${to}</div><div class="muted" style="font-size:12px">佔全部 ${pct(to, tn + to)}</div></div>
+        <div class="tile"><div class="t">AI 讀取（新版）</div><div class="v">${aiN ? (aiMs / aiN / 1000).toFixed(1) + " 秒" : "—"}</div><div class="muted" style="font-size:12px">${aiN} 張 · 欄位不用改的比例 ${fields ? pct(fields - changed, fields) : "—"}</div></div>
+      </div>
+      <div class="tbl-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>夥伴</th><th>目前用</th><th>新版開啟</th><th>舊版開啟</th><th>AI 讀取</th><th>回舊版原因</th></tr></thead><tbody>
+      ${rows.length ? rows.map(p => `<tr><td style="font-weight:700">${escHtml(p.name)}</td><td>${p.ui ? `<span class="chip ${p.ui === "new" ? "chip-blue" : "chip-gray"}">${p.ui === "new" ? "新版" : "舊版"}</span>` : '<span class="muted">還沒選</span>'}</td><td>${p.newN}</td><td>${p.oldN}</td><td>${p.ai ? `${p.ai} 張 · ${(p.ms / p.ai / 1000).toFixed(1)} 秒` : "—"}</td><td class="muted">${escHtml(p.reasons.join("；") || "—")}</td></tr>`).join("") : '<tr><td colspan="6" class="muted">還沒有紀錄</td></tr>'}
+      </tbody></table></div>
+      <div class="set-row"><span>讓夥伴在舊版看到「試用新版」<div class="muted" style="font-size:12px">關著的時候只有你看得到</div></span><label class="tog"><input type="checkbox" id="stTrial" ${cfg.trial ? "checked" : ""}><span class="track"></span></label></div>
+      <div class="set-row"><span>全部切到新版<div class="muted" style="font-size:12px">還沒選過的人登入會直接進新版；選了舊版的人不受影響，之後可再決定</div></span><label class="tog"><input type="checkbox" id="stDefault" ${cfg.default === "new" ? "checked" : ""}><span class="track"></span></label></div>`;
+    body.querySelector("#stDays").addEventListener("click", (e) => { const b = e.target.closest("[data-d]"); if (b) { closeLayer(L); openStats(Number(b.dataset.d)); } });
+    const saveCfg = async (patch) => { try { await db.doc("config/ui").set(patch, { merge: true }); toast("已更新"); } catch (e) { alert("儲存失敗：" + e.message); } };
+    body.querySelector("#stTrial").addEventListener("change", (e) => saveCfg({ trial: e.target.checked }));
+    body.querySelector("#stDefault").addEventListener("change", (e) => saveCfg({ default: e.target.checked ? "new" : "old" }));
+  } catch (e) {
+    body.textContent = "讀取失敗：" + e.message + "（如果是權限問題，代表資料庫規則還沒更新）";
+  }
+}
+
+// ---------- 啟動 ----------
+resetForm();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+const qp = new URLSearchParams(location.search);
+if (qp.get("r")) { const want = qp.get("r"); const t = setInterval(() => { if (byId(want)) { clearInterval(t); openDrawer(want); } }, 400); setTimeout(() => clearInterval(t), 15000); }

@@ -370,8 +370,8 @@ const btn = document.getElementById("aiCameraBtn");
 btn.innerText = "辨識中...";
 btn.disabled = true;
 try {
-const b64 = await compressForAi(file);
-aiPhotoTemp = await compressForStorage(file);
+const [b64, stored] = await Promise.all([compressForAi(file), compressForStorage(file)]);
+aiPhotoTemp = stored;
 const pureB64 = b64.split(",")[1];
 const apiKey = getStoredApiKey();
 const prompt = '解析此車險保單。輸出純JSON格式(勿用Markdown):\n{"clientName":"被保險人姓名","plateNumber":"牌照號碼(大寫英數加破折號)","company":"承保公司簡稱(去除產險二字)","startDate":"保險期間開始日YYYY-MM-DD(民國115年為2026,116年為2027)","vehicleType":"機車 🛵或汽車 🚗","endDate":"任意險保險期間到期日YYYY-MM-DD","fee":總保險費純數字(任意險加強制險合計),"hasCompulsory":true若有強制汽(機)車責任保險否則false,"compulsoryStartDate":"強制險保險期間開始日YYYY-MM-DD,沒有填空字串","compulsoryEndDate":"強制險保險期間到期日YYYY-MM-DD,沒有填空字串"' + COVERAGE_PROMPT + '}\n注意:startDate/endDate取任意險(車體、第三人責任等)的保險期間;若只有強制險則填強制險期間。';
@@ -379,7 +379,9 @@ const body = {
 contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: "image/jpeg", data: pureB64 } }] }],
 generationConfig: {
 temperature: 0.1,
-maxOutputTokens: 1500
+maxOutputTokens: 1500,
+responseMimeType: "application/json",
+thinkingConfig: { thinkingLevel: "minimal" }
 }
 };
 const resp = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent", {
