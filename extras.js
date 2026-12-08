@@ -10,7 +10,7 @@ const parts = [{ text: prompt }].concat(b64List.map(b => ({ inline_data: { mime_
 const resp = await fetch(GEMINI_URL, {
 method: "POST",
 headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0.1, maxOutputTokens: maxTokens || 800 } })
+body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0.1, maxOutputTokens: maxTokens || 800, responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "minimal" } } })
 });
 if (!resp.ok) { const e = await resp.json().catch(() => ({})); throw new Error(e.error?.message || "辨識請求失敗"); }
 const data = await resp.json();

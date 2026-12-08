@@ -1,0 +1,459 @@
+// ===== 新版共用：資料與規則（不碰畫面）=====
+const firebaseConfig = {
+  apiKey: "AIzaSyDSY6f7x1OojDowvM8mXhYofJtLBI0NiIM",
+  authDomain: "codeartifact-omega-ten.vercel.app",
+  projectId: "carinsurance-d84b5",
+  storageBucket: "carinsurance-d84b5.firebasestorage.app",
+  messagingSenderId: "754004537582",
+  appId: "1:754004537582:web:f31e387d02ca8c39bfc3ff"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+const auth = firebase.auth();
+const FV = firebase.firestore.FieldValue;
+const recordsCol = db.collection("car_insurances");
+const profilesCol = db.collection("profiles");
+
+const OWNER_EMAIL = "beetle115.chen@gmail.com";
+const TEAM_LABELS = { beetle: "甲霖的客戶", hoang: "阮氏秋恒的客戶", jimmy: "俊諺的客戶", p0911: "東東的客戶", angel: "湘的客戶", yiqi: "翊淇的客戶" };
+const PEOPLE = {
+  "beetle115.chen@gmail.com": "甲霖", "as41877056@gmail.com": "助理", "thuhangnguyen205@gmail.com": "阮氏秋恒",
+  "jimmy7290@gmail.com": "俊諺", "t0911688187@gmail.com": "東東", "angel21535@gmail.com": "湘", "lawbigma@gmail.com": "翊淇"
+};
+const NOTICE_LANG = { hoang: "vi" };
+const DEFAULT_REMIND = [1];            // 預設：到期前 1 天
+const REMIND_OPTIONS = [[0, "到期當天"], [1, "前 1 天"], [3, "前 3 天"], [7, "前 1 週"], [14, "前 2 週"], [30, "前 1 個月"]];
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+const escHtml = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const normPlate = (p) => (p || "").replace(/[^A-Z0-9]/gi, "").toUpperCase();
+const pad2 = (n) => String(n).padStart(2, "0");
+
+// ---------- 日期 ----------
+function todayIso() { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+function isoToDate(iso) { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); }
+function addYearsIso(iso, n) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dd = (m === 2 && d === 29) ? 28 : d;
+  return `${y + n}-${pad2(m)}-${pad2(dd)}`;
+}
+function addDaysIso(iso, n) { const d = isoToDate(iso); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+function daysBetween(fromIso, toIso) { return Math.round((isoToDate(toIso) - isoToDate(fromIso)) / 86400000); }
+function fmtMD(iso) { if (!iso) return ""; const [, m, d] = iso.split("-"); return `${parseInt(m, 10)}/${parseInt(d, 10)}`; }
+function fmtYMD(iso) { return iso ? iso.replace(/-/g, "/") : ""; }
+function fmtRocMD(d) {
+  if (!d || !d.includes("-")) return d || "";
+  const [y, m, dd] = d.split("-");
+  return `${parseInt(y, 10) - 1911}/${parseInt(m, 10)}/${parseInt(dd, 10)}`;
+}
+function cleanDate(dStr) {
+  if (!dStr) return "";
+  let m = String(dStr).match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  m = String(dStr).match(/(\d{2,3})[-/.年](\d{1,2})[-/.月](\d{1,2})/);
+  if (m) return `${parseInt(m[1], 10) + 1911}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  return "";
+}
+
+// 到期日：有獨立的到期日（例如 2 年期）就用它，否則＝起保日＋1 年
+function dueDate(r) {
+  const s = r.startDate || r.expiryDate || "";
+  if (!s) return "";
+  if (r.expiryDate && r.startDate && r.expiryDate > r.startDate) return r.expiryDate;
+  return addYearsIso(s, 1);
+}
+function daysLeft(r, today) { const d = dueDate(r); return d ? daysBetween(today || todayIso(), d) : null; }
+function urgencyGroup(n) {
+  if (n === null) return "nodate";
+  if (n < -60) return "lost";
+  if (n < 0) return "overdue";
+  if (n <= 7) return "week";
+  if (n <= 30) return "month";
+  return "later";
+}
+function dueLabel(n) {
+  if (n === null) return "沒有日期";
+  if (n < 0) return `已過期 ${-n} 天`;
+  if (n === 0) return "今天到期";
+  if (n === 1) return "明天到期";
+  return `剩 ${n} 天`;
+}
+function remindOf(r) { return Array.isArray(r.remind) && r.remind.length ? r.remind : DEFAULT_REMIND; }
+function remindLabel(list) {
+  const s = [...list].sort((a, b) => b - a).map(n => n === 0 ? "當天" : n % 30 === 0 ? `前 ${n / 30} 個月` : n % 7 === 0 ? `前 ${n / 7} 週` : `前 ${n} 天`);
+  return s.join("、");
+}
+// 今天之前（含今天）已經觸發過的提醒
+function triggeredToday(r, today) {
+  const n = daysLeft(r, today);
+  if (n === null) return false;
+  return remindOf(r).includes(n);
+}
+function isAlerting(r, today) {
+  const n = daysLeft(r, today);
+  if (n === null || n < -30) return false;
+  return n <= Math.max(...remindOf(r));
+}
+function notifiedThisTerm(r) { return r.notifiedFor && r.notifiedFor === dueDate(r); }
+
+// ---------- 其他欄位 ----------
+function cleanCompany(c) {
+  return (c || "").replace(/(產物保險股份有限公司|產物保險|產險|股份有限公司|保險)/g, "").trim() || "富邦";
+}
+function recordFee(r) {
+  const val = Number(r.fee !== undefined ? r.fee : (r.premium !== undefined ? r.premium : (r.totalFee || 0)));
+  return !isNaN(val) && val > 0 ? val : 0;
+}
+function isCar(r) { return (r.vehicleType || "").includes("汽"); }
+function compState(r) {
+  const has = r.hasCompulsory !== undefined ? !!r.hasCompulsory : !r.uncompulsory;
+  const aligned = has ? (r.compulsoryAligned !== undefined ? !!r.compulsoryAligned : true) : false;
+  return { has, aligned, compStart: r.compulsoryStartDate || "" };
+}
+function compFields(has, aligned, compStart) {
+  aligned = has && aligned;
+  return { hasCompulsory: has, compulsoryAligned: aligned, compulsoryStartDate: has && !aligned ? (compStart || "") : "", uncompulsory: !(has && aligned) };
+}
+function compFromAi(p) {
+  const has = p.hasCompulsory !== undefined ? !!p.hasCompulsory : !p.uncompulsory;
+  if (!has) return { has: false, aligned: false, compStart: "" };
+  const cs = cleanDate(p.compulsoryStartDate || ""), ce = cleanDate(p.compulsoryEndDate || "");
+  const vs = cleanDate(p.startDate || ""), ve = cleanDate(p.endDate || "");
+  let aligned = true;
+  if (ce && ve) aligned = ce === ve; else if (cs && vs) aligned = cs === vs;
+  return { has: true, aligned, compStart: aligned ? "" : cs };
+}
+
+function findMatchedRecord(records, plate, name) {
+  if (!plate && !name) return null;
+  const cp = normPlate(plate), numOnly = cp.replace(/[^0-9]/g, "");
+  let hit = records.find(r => normPlate(r.plateNumber) === cp && cp);
+  if (hit) return hit;
+  if (name && numOnly.length >= 3) {
+    hit = records.find(r => (r.clientName || "").trim() === name.trim() && (r.plateNumber || "").replace(/[^0-9]/g, "") === numOnly);
+    if (hit) return hit;
+  }
+  if (numOnly.length >= 3) {
+    hit = records.find(r => {
+      const rp = normPlate(r.plateNumber);
+      if (rp.replace(/[^0-9]/g, "") !== numOnly || rp.length !== cp.length) return false;
+      let diff = 0; for (let i = 0; i < cp.length; i++) if (cp[i] !== rp[i]) diff++;
+      return diff <= 1;
+    });
+    if (hit) return hit;
+  }
+  return null;
+}
+
+// ---------- 投保內容 ----------
+const COVERAGE_ITEMS = [
+  { key: "body", name: "車體險", short: "車體", hasType: true, ph: "保額，例：31.8萬" },
+  { key: "tpBodily", name: "第三人責任－體傷", short: "第三人體傷", ph: "例：每人200萬/每事故2000萬" },
+  { key: "tpProperty", name: "第三人責任－財損", short: "財損", ph: "例：20萬" },
+  { key: "excess", name: "超額責任", short: "超額", ph: "例：1000萬" },
+  { key: "driver", name: "駕駛人傷害", short: "駕駛人", ph: "例：200萬" },
+  { key: "rental", name: "代步費用", short: "代步", ph: "例：每日1000元" },
+  { key: "passenger", name: "乘客險", short: "乘客", ph: "例：每人200萬/每事故800萬" },
+  { key: "consolation", name: "慰問金", short: "慰問金", ph: "例：每人5萬" },
+  { key: "legal", name: "訴訟費用", short: "訴訟", ph: "例：20萬" },
+  { key: "tow", name: "道路救援／拖吊", short: "拖吊", ph: "例：100公里" },
+  { key: "other", name: "其他", short: "其他", ph: "自由填寫" }
+];
+const BODY_TYPES = ["甲式", "乙式", "丙式"];
+function normalizeCoverage(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  COVERAGE_ITEMS.forEach(it => {
+    const v = raw[it.key];
+    if (!v) return;
+    const on = typeof v === "object" ? !!v.on : !!v;
+    if (!on) return;
+    const o = { on: true, amount: typeof v === "object" ? String(v.amount || "").trim() : "" };
+    if (it.hasType) { const t = String(v.type || ""); o.type = BODY_TYPES.find(b => t.includes(b[0])) || ""; }
+    out[it.key] = o;
+  });
+  return out;
+}
+function coverageCount(cov) { return Object.values(cov || {}).filter(v => v && v.on).length; }
+function coverageChips(cov) {
+  return COVERAGE_ITEMS.filter(it => cov && cov[it.key] && cov[it.key].on)
+    .map(it => it.key === "body" && cov.body.type ? `車體${cov.body.type}` : it.short);
+}
+
+// ---------- 續保通知文字（與舊版相同） ----------
+function givenNameOf(rawName) {
+  rawName = (rawName || "").trim();
+  if (!rawName) return "車主";
+  const compound = ["歐陽", "司馬", "上官", "諸葛", "東方", "皇甫", "尉遲", "公孫", "令狐", "宇文", "長孫", "慕容", "司徒", "司空", "端木", "百里", "東郭", "南宮", "呼延", "軒轅", "范姜", "張簡"];
+  const c = compound.find(s => rawName.startsWith(s) && rawName.length > s.length);
+  if (c) return rawName.slice(c.length);
+  return rawName.length >= 2 ? rawName.slice(1) : rawName;
+}
+function noticeLangOf(r, team) { return NOTICE_LANG[r.team || team] || "zh"; }
+function buildNotice(r, lang) {
+  const dateStr = r.startDate || r.expiryDate || "";
+  const due = dueDate(r) || dateStr;
+  const feeNum = recordFee(r);
+  const cst = compState(r);
+  if (lang === "vi") {
+    let viDate = due; if (due) { const p = due.split("-"); viDate = `${parseInt(p[2], 10)}/${parseInt(p[1], 10)}`; }
+    const viFee = feeNum > 0 ? `💰 Phí gia hạn bảo hiểm là NT$ ${feeNum.toLocaleString("vi-VN")}\n` : "";
+    let viWarn = "";
+    if (!cst.has) viWarn = "⚠️ Lưu ý: xe này trước đây chưa có bảo hiểm bắt buộc, lần này anh/chị nên mua kèm để được bảo vệ đầy đủ.\n";
+    else if (!cst.aligned) {
+      let cs = ""; if (cst.compStart) { const q = cst.compStart.split("-"); cs = ` (bắt đầu từ ${parseInt(q[2], 10)}/${parseInt(q[1], 10)}/${q[0]})`; }
+      viWarn = `⚠️ Lưu ý: bảo hiểm bắt buộc${cs} của anh/chị hết hạn khác ngày với bảo hiểm tự nguyện, lần này nên gộp chung một ngày để sau này chỉ cần nhớ một ngày hết hạn.\n`;
+    }
+    return `Xin chào anh/chị! 🌸\n` +
+      `Em xin nhắc: bảo hiểm của xe 【${r.plateNumber || ""}】${r.company ? "（" + r.company + "）" : ""} sẽ hết hạn vào ngày ${viDate} ạ!\n` + viFee +
+      `Để xe của anh/chị luôn được bảo hiểm liên tục, em xin gửi hóa đơn gia hạn bảo hiểm. Nếu muốn điều chỉnh gói bảo hiểm hoặc có thắc mắc gì, anh/chị cứ nhắn cho em nhé! Chúc anh/chị lái xe bình an, thuận lợi 😊\n` +
+      `Đóng phí xong anh/chị nhớ chụp giúp em biên lai hoặc ảnh màn hình nhé.`;
+  }
+  let monthDay = ""; if (due) { const p = due.split("-"); monthDay = `${parseInt(p[1], 10)}月${parseInt(p[2], 10)}日`; }
+  const feeLine = feeNum > 0 ? `💰 續保參考保費：約 NT$ ${feeNum.toLocaleString()} 元\n` : "";
+  let warn = "";
+  if (!cst.has) warn = "⚠️ 提醒：此件原無投保強制險，本次建議一併投保完整保障。\n";
+  else if (!cst.aligned) warn = `⚠️ 提醒：您的強制險${cst.compStart ? "（" + fmtRocMD(cst.compStart) + " 起保）" : ""}與任意險到期日不同，本次建議一併切齊，之後只要記一個到期日。\n`;
+  return `${givenNameOf(r.clientName)}您好！🌸\n` +
+    `提醒您，您的愛車【${r.plateNumber || ""}】（${r.company || "產險"}）車險即將於 ${monthDay || dateStr} 到期囉！\n` +
+    feeLine + warn +
+    `為確保您的行車保障不中斷，已為您準備好續保試算及繳款單，若需調整方案或有任何問題，隨時回覆我為您處理喔！祝您行車平安順心 😊\n` +
+    `提醒繳完幫我拍一下收據或截圖喔。`;
+}
+
+// ---------- 資料卡日期 ----------
+function toWesternDate(s, monthOnly) {
+  s = String(s || "").trim().replace(/^(民國|民|西元)\s*/, "");
+  if (!s) return "";
+  let m = s.match(/^0*(\d{2,4})\s*[\/.年-]\s*(\d{1,2})(?:\s*[\/.月-]\s*(\d{1,2}))?/);
+  if (!m) { const c = s.match(/^0*(\d{2,3})(\d{2})(\d{2})$/); if (c) m = [c[0], c[1], c[2], c[3]]; }
+  if (!m) return s;
+  let y = parseInt(m[1], 10); if (y < 1911) y += 1911;
+  const mm = String(parseInt(m[2], 10)).padStart(2, "0");
+  if (monthOnly || !m[3]) return `${y}/${mm}`;
+  return `${y}/${mm}/${String(parseInt(m[3], 10)).padStart(2, "0")}`;
+}
+function toRocDate(s) {
+  const w = toWesternDate(s);
+  const m = w.match(/^(\d{4})\/(\d{2})\/(\d{2})$/);
+  return m ? `${parseInt(m[1], 10) - 1911}/${m[2]}/${m[3]}` : w;
+}
+function fmtBirthFor(team, v) { const r = toRocDate(v); return team === "hoang" ? r.replace(/\//g, "") : r; }
+
+// ---------- 照片壓縮：只讀一次檔案，同時產生存檔與 AI 用的圖 ----------
+async function loadImage(file) {
+  if (window.createImageBitmap) {
+    try { return await createImageBitmap(file, { imageOrientation: "from-image" }); } catch (e) { /* 改用 Image */ }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode(); return img;
+  } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+}
+function drawJpeg(img, maxDim, quality) {
+  let w = img.width, h = img.height;
+  if (w > maxDim || h > maxDim) { if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; } else { w = Math.round(w * maxDim / h); h = maxDim; } }
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  c.getContext("2d").drawImage(img, 0, 0, w, h);
+  return c.toDataURL("image/jpeg", quality);
+}
+async function compressImage(file, maxDim, quality) { return drawJpeg(await loadImage(file), maxDim, quality); }
+
+// ---------- Gemini：不思考、JSON 輸出、串流（先讀到的先顯示） ----------
+async function geminiCall(apiKey, prompt, b64, maxTokens, onText) {
+  const body = {
+    contents: [{ parts: [{ text: prompt }].concat(b64 ? [{ inline_data: { mime_type: "image/jpeg", data: b64.split(",")[1] } }] : []) }],
+    generationConfig: { temperature: 0, maxOutputTokens: maxTokens, responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "minimal" } }
+  };
+  const base = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}`;
+  const headers = { "Content-Type": "application/json", "x-goog-api-key": apiKey };
+  let text = "";
+  if (onText && window.ReadableStream && window.TextDecoder) {
+    try {
+      const resp = await fetch(`${base}:streamGenerateContent?alt=sse`, { method: "POST", headers, body: JSON.stringify(body) });
+      if (!resp.ok) { const e = await resp.json().catch(() => ({})); throw new Error(e.error?.message || "辨識請求失敗"); }
+      const reader = resp.body.getReader(); const dec = new TextDecoder(); let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+          if (!line.startsWith("data:")) continue;
+          try {
+            const j = JSON.parse(line.slice(5));
+            const t = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+            if (t) { text += t; onText(text); }
+          } catch (e) { /* 半行，略過 */ }
+        }
+      }
+      return parseJsonLoose(text);
+    } catch (e) {
+      if (text) return parseJsonLoose(text);
+      if (/key|API|permission|quota/i.test(e.message)) throw e;
+      // 串流失敗就改一般呼叫
+    }
+  }
+  const resp = await fetch(`${base}:generateContent`, { method: "POST", headers, body: JSON.stringify(body) });
+  if (!resp.ok) { const e = await resp.json().catch(() => ({})); throw new Error(e.error?.message || "辨識請求失敗"); }
+  const data = await resp.json();
+  text = (data.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("") || "{}";
+  return parseJsonLoose(text);
+}
+function parseJsonLoose(text) {
+  text = String(text || "").replace(/```json/gi, "").replace(/```/g, "").trim();
+  const a = text.indexOf("{"), b = text.lastIndexOf("}");
+  if (a >= 0 && b > a) text = text.slice(a, b + 1);
+  return JSON.parse(text || "{}");
+}
+// 從還沒讀完的 JSON 文字裡，先抓出已經完整的字串欄位
+function partialFields(text) {
+  const out = {};
+  const re = /"(\w+)"\s*:\s*"((?:[^"\\]|\\.)*)"/g; let m;
+  while ((m = re.exec(text))) out[m[1]] = m[2];
+  const re2 = /"(\w+)"\s*:\s*(-?\d+(?:\.\d+)?|true|false)\s*[,}]/g;
+  while ((m = re2.exec(text))) out[m[1]] = m[2] === "true" ? true : m[2] === "false" ? false : Number(m[2]);
+  return out;
+}
+
+const POLICY_PROMPT = '解析此台灣車險保單照片。只輸出JSON：\n{"clientName":"被保險人姓名","plateNumber":"牌照號碼(大寫英數加破折號)","company":"承保公司簡稱(去除產險二字)","vehicleType":"機車 🛵或汽車 🚗","startDate":"任意險保險期間開始日YYYY-MM-DD(民國年+1911，例如民國115年=2026)","endDate":"任意險保險期間到期日YYYY-MM-DD","fee":總保險費純數字(任意險加強制險合計，沒有填0),"hasCompulsory":有強制汽(機)車責任保險填true否則false,"compulsoryStartDate":"強制險保險期間開始日YYYY-MM-DD,沒有填空字串","compulsoryEndDate":"強制險保險期間到期日YYYY-MM-DD,沒有填空字串","unsure":["看不清楚或沒把握的欄位名稱"]}\n注意:startDate/endDate取任意險(車體、第三人責任等)的期間;若只有強制險則填強制險期間。看不到的欄位給空字串，不要猜。';
+const COVERAGE_PROMPT = '這是台灣車險保單照片。只輸出JSON，列出有投保的險種：\n{"body":{"on":有無車體損失險(含車對車碰撞),"type":"甲式/乙式/丙式","amount":"保額"},"tpBodily":{"on":有無第三人責任傷害,"amount":"每人/每事故"},"tpProperty":{"on":有無第三人責任財損,"amount":""},"excess":{"on":有無超額責任,"amount":""},"driver":{"on":有無駕駛人傷害,"amount":""},"rental":{"on":有無代步費用,"amount":""},"passenger":{"on":有無乘客體傷/乘客險,"amount":""},"consolation":{"on":有無慰問金/慰問保險金,"amount":""},"legal":{"on":有無訴訟/律師費用,"amount":""},"tow":{"on":有無道路救援/拖吊,"amount":""},"other":{"on":有無其他附加險,"amount":"險種名稱與保額"}}';
+const PROFILE_AI_PROMPT = '這是台灣的證件照片（身分證正面/背面、居留證、行車執照、駕照或其他）。只輸出JSON，看不到的欄位給空字串，不要猜：\n{"docType":"idFront/idBack/residence/license/other（居留證填 residence）","name":"姓名（含外文姓名）","idNumber":"身分證統一編號或居留證統一證號","birthday":"出生日期，一律民國 YYY/MM/DD（西元年減1911）","gender":"男或女","address":"身分證或居留證上的住址；行照上的地址不要填在這裡","owner":"行照車主","plate":"牌照號碼(大寫英數加破折號)","model":"廠牌與型式","mfgDate":"出廠年月，一律西元 YYYY/MM","cc":"排氣量","issueDate":"發照日期(民國 YYY/MM/DD)","engineNo":"引擎號碼","chassisNo":"車身號碼"}';
+const DOC_LABEL = { idFront: "身分證正面", idBack: "身分證反面", residence: "居留證", license: "行照", other: "證件" };
+
+// ---------- AI 結果自動檢查：沒把握的欄位標橘色 ----------
+function checkPolicy(p, today) {
+  const warn = new Set((Array.isArray(p.unsure) ? p.unsure : []).map(String));
+  const plate = normPlate(p.plateNumber);
+  if (!/^[A-Z0-9]{2,4}-?[A-Z0-9]{2,4}$/.test((p.plateNumber || "").toUpperCase().replace(/\s/g, "")) || plate.length < 5 || plate.length > 7) warn.add("plateNumber");
+  const name = (p.clientName || "").trim();
+  if (!name || name.length > 30 || /\d/.test(name)) warn.add("clientName");
+  const s = cleanDate(p.startDate), e = cleanDate(p.endDate);
+  if (!s) warn.add("startDate");
+  else {
+    const off = daysBetween(today || todayIso(), s);
+    if (off > 400 || off < -800) warn.add("startDate");
+    if (e) { const span = daysBetween(s, e); if (!((span >= 360 && span <= 370) || (span >= 725 && span <= 735))) warn.add("startDate"); }
+  }
+  const fee = Number(p.fee) || 0;
+  const car = String(p.vehicleType || "").includes("汽");
+  if (fee <= 0 || fee > 300000 || (!car && fee > 8000) || (car && fee < 700)) warn.add("fee");
+  if (!p.company) warn.add("company");
+  return warn;
+}
+
+// ---------- 匯入 ----------
+function parseCsv(text) {
+  const rows = []; let row = [], cur = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ",") { row.push(cur); cur = ""; }
+    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && text[i + 1] === "\n") i++; row.push(cur); rows.push(row); row = []; cur = ""; }
+    else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.map(r => r.map(c => c.replace(/^﻿/, "").trim()));
+}
+const rocToIso = (y, m, d) => { y = parseInt(y, 10); if (y < 1911) y += 1911; return `${y}-${pad2(parseInt(m, 10))}-${pad2(parseInt(d, 10))}`; };
+const DATE_RE = "0*(\\d{2,4})\\s*[\\/.年-]\\s*(\\d{1,2})\\s*[\\/.月-]\\s*(\\d{1,2})";
+function parseOneDate(s) { const m = String(s || "").match(new RegExp(DATE_RE)); return m ? rocToIso(m[1], m[2], m[3]) : ""; }
+function parsePeriod(s) {
+  const m = String(s || "").match(new RegExp(DATE_RE + "\\D+" + DATE_RE));
+  if (!m) return { start: "", end: "", years: 0 };
+  const start = rocToIso(m[1], m[2], m[3]), end = rocToIso(m[4], m[5], m[6]);
+  return { start, end, years: parseInt(end.slice(0, 4), 10) - parseInt(start.slice(0, 4), 10) };
+}
+function normBirth(s) {
+  s = String(s || "").trim();
+  let m = s.match(/^0*(\d{2,3})[\/.-](\d{1,2})[\/.-](\d{1,2})$/);
+  if (m) return `${m[1]}/${m[2].padStart(2, "0")}/${m[3].padStart(2, "0")}`;
+  m = s.match(/^(\d{2,3})(\d{2})(\d{2})$/);
+  if (m) return `${m[1]}/${m[2]}/${m[3]}`;
+  return s;
+}
+function normPhone(s) {
+  let d = String(s || "").replace(/\D/g, "");
+  if (d.length === 9 && d[0] === "9") d = "0" + d;
+  return d.length === 10 ? `${d.slice(0, 4)}-${d.slice(4, 7)}-${d.slice(7)}` : String(s || "").trim();
+}
+// 回傳 [{action:add|update|skip, reason, warns, existId, record, profile}]
+function planImport(text, records) {
+  const rows = parseCsv(text).filter(r => r.some(c => c));
+  const out = [];
+  const hi = rows.findIndex(r => r.some(c => c.includes("車牌")) && r.some(c => c.includes("投保期間")));
+  if (hi >= 0) {
+    const h = rows[hi];
+    const col = (kw) => h.findIndex(c => c.includes(kw));
+    const C = { sold: col("投保日期"), name: col("名字"), id: col("證"), birth: col("生日"), phone: col("電話"), plate: col("車牌"), period: col("投保期間"), kind: col("種類"), fee: col("金額"), contact: col("聯絡") };
+    const get = (r, k) => (C[k] >= 0 ? (r[C[k]] || "") : "").trim();
+    rows.slice(hi + 1).forEach(r => {
+      const plate = get(r, "plate").toUpperCase().replace(/\s/g, ""), name = get(r, "name");
+      if (!plate && !name) return;
+      let per = parsePeriod(get(r, "period"));
+      const soldIso = parseOneDate(get(r, "sold"));
+      let noPeriod = false;
+      if (!per.start && soldIso) { per = { start: soldIso, end: addYearsIso(soldIso, 1), years: 1 }; noPeriod = true; }
+      const fee = Number(get(r, "fee").replace(/[^\d.]/g, "")) || 0;
+      const kind = get(r, "kind"), isVoluntary = kind.includes("任意");
+      const contact = get(r, "contact"), lower = contact.toLowerCase();
+      const exist = records.find(x => normPlate(x.plateNumber) === normPlate(plate) && plate);
+      let action = "add", reason = "";
+      if (exist && exist.startDate === per.start) { action = "skip"; reason = "已存在"; }
+      else if (exist && per.start && (exist.startDate || "") < per.start) { action = "update"; reason = "續保更新"; }
+      else if (exist) { action = "skip"; reason = "系統內資料較新"; }
+      const warns = [];
+      if (!name) warns.push("缺姓名");
+      if (!per.start) warns.push("投保期間看不懂");
+      if (noPeriod) warns.push("沒填投保期間，暫用投保日期");
+      if (plate && normPlate(plate).length < 5) warns.push("車牌不完整");
+      if (isVoluntary) warns.push("任意險：請到「投保內容」補險種");
+      if (per.years >= 2) warns.push(`${per.years}年期`);
+      out.push({
+        action, reason, warns, existId: exist ? exist.id : null,
+        record: {
+          clientName: name, plateNumber: plate, vehicleType: fee >= 2000 ? "汽車 🚗" : "機車 🛵",
+          company: "", startDate: per.start, expiryDate: per.end || per.start, fee, premium: fee,
+          soldDate: soldIso || get(r, "sold"), policyYears: per.years || 1,
+          ...(isVoluntary ? { coverage: { other: { on: true, amount: "任意險（險種待補）" } }, coverageCount: 1 } : compFields(true, true, "")),
+          note: [contact, per.years >= 2 ? `${per.years}年期，到期 ${fmtRocMD(per.end)}` : ""].filter(Boolean).join("｜")
+        },
+        profile: {
+          pName: name, pIdNo: get(r, "id").toUpperCase(), pBirth: toRocDate(normBirth(get(r, "birth"))),
+          pPhone: normPhone(get(r, "phone")), pLine: lower.startsWith("line") ? contact.replace(/^line\s*/i, "").trim() : "",
+          pSource: /^(fb|facebook|tiktok|ig|instagram)/i.test(contact) ? "網路" : "", pNote: contact, pPlate: plate
+        }
+      });
+    });
+    return out;
+  }
+  // 系統匯出的格式：車種,客戶姓名,車牌號碼,承保公司,起保日,保費,強制險,備註（或 姓名,車牌,車種,...）
+  rows.slice(1).forEach(cols => {
+    if (cols.length < 2) return;
+    let vehicleType, clientName, plateNumber;
+    if (cols[0].includes("車") && !cols[1].includes("車")) { vehicleType = cols[0]; clientName = cols[1]; plateNumber = cols[2]; }
+    else { clientName = cols[0]; plateNumber = cols[1]; vehicleType = cols[2]; }
+    plateNumber = (plateNumber || "").toUpperCase();
+    if (!plateNumber && !clientName) return;
+    const date = cleanDate(cols[4] || ""), fee = Number(cols[5]) || 0, c6 = cols[6] || "";
+    const has = !(c6 === "未含強" || c6 === "true" || c6 === "1"), aligned = has && c6 !== "強未切齊";
+    const exist = findMatchedRecord(records, plateNumber, clientName);
+    out.push({
+      action: exist ? "update" : "add", reason: exist ? "覆蓋更新" : "", warns: date ? [] : ["起保日看不懂"], existId: exist ? exist.id : null,
+      record: { clientName, plateNumber, vehicleType: vehicleType || "機車 🛵", company: cleanCompany(cols[3] || ""), startDate: date, expiryDate: date, fee, premium: fee, ...compFields(has, aligned, ""), note: cols[7] || "" },
+      profile: null
+    });
+  });
+  return out;
+}
+function exportCsv(records) {
+  const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+  let csv = "﻿車種,客戶姓名,車牌號碼,承保公司,起保日,保費,強制險,備註\n";
+  records.forEach(r => {
+    const c = compState(r);
+    csv += [r.vehicleType, r.clientName, r.plateNumber, r.company, r.startDate || r.expiryDate, recordFee(r) || "", !c.has ? "未含強" : !c.aligned ? "強未切齊" : "", r.note || r.coverageDetails || ""].map(q).join(",") + "\n";
+  });
+  return csv;
+}
