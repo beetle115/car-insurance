@@ -48,7 +48,7 @@
     const bar = document.createElement("div");
     bar.id = "uiTrialBanner";
     bar.style.cssText = "display:flex;align-items:center;gap:10px;background:#4f46e5;color:#fff;border-radius:12px;padding:10px 14px;margin:0 auto 12px;max-width:1240px;font-size:14px;";
-    bar.innerHTML = '<span style="flex:1">新版上線了：拍照更快、到期會推播提醒。隨時可以切回來。</span>';
+    bar.innerHTML = '<span style="flex:1">新版上線了：拍照更快、起保日前會推播提醒。隨時可以切回來。</span>';
     const b = document.createElement("button");
     b.type = "button"; b.textContent = "試用新版";
     b.style.cssText = "background:#fff;color:#312e81;border:0;border-radius:10px;padding:8px 14px;font-weight:800;font-size:14px;cursor:pointer;";

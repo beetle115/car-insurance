@@ -1,4 +1,4 @@
-// 後台共用：Firebase Admin、推播金鑰、到期計算（與前端 v2/lib.js 同規則）
+// 後台共用：Firebase Admin、推播金鑰、起保日計算（與前端 v2/lib.js 同規則）
 import { initializeApp, getApps, cert } from "firebase-admin/app";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { generateVAPIDKeys, setVapidDetails, sendNotification } from "web-push";
@@ -75,17 +75,16 @@ export async function push(docSnap, payload) {
 // ---- 日期（台灣時間）----
 const pad2 = (n) => String(n).padStart(2, "0");
 export function taipeiToday() { return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10); }
-function addYears(iso, n) { const [y, m, d] = iso.split("-").map(Number); return `${y + n}-${pad2(m)}-${pad2(m === 2 && d === 29 ? 28 : d)}`; }
 function days(a, b) {
   const [y1, m1, d1] = a.split("-").map(Number), [y2, m2, d2] = b.split("-").map(Number);
   return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
 }
+// 倒數以起保日為準
 export function dueDate(r) {
   const s = r.startDate || r.expiryDate || "";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return "";
-  if (r.expiryDate && r.startDate && r.expiryDate > r.startDate) return r.expiryDate;
-  return addYears(s, 1);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : "";
 }
+export function isPaid(r) { const d = dueDate(r); return !!(d && r.paidFor === d); }
 export function daysLeft(r, today) { const d = dueDate(r); return d ? days(today, d) : null; }
 export function remindOf(r) { return Array.isArray(r.remind) && r.remind.length ? r.remind : [1]; }
-export function dueText(n) { return n === 0 ? "今天到期" : n === 1 ? "明天到期" : n < 0 ? `已過期 ${-n} 天` : `${n} 天後到期`; }
+export function dueText(n) { return n === 0 ? "今天起保" : n === 1 ? "明天起保" : n < 0 ? `已過起保日 ${-n} 天` : `${n} 天後起保`; }

@@ -26,7 +26,7 @@ const hint = document.getElementById(p + "CompHint");
 const vs = (document.getElementById(COMP_START_INPUT[p]) || {}).value || "";
 const cs = document.getElementById(p + "CompStart").value;
 if (!has) { hint.className = "comp-hint warn"; hint.innerText = "此件沒有強制險"; }
-else if (aligned) { hint.className = "comp-hint ok"; hint.innerText = "強制險與任意險同一天到期"; }
+else if (aligned) { hint.className = "comp-hint ok"; hint.innerText = "強制險與任意險同一天起保"; }
 else if (cs) { hint.className = "comp-hint warn"; hint.innerText = `強制險 ${fmtRocMD(cs)} 起保，任意險 ${fmtRocMD(vs) || "—"} 起保 → 未切齊`; }
 else { hint.className = "comp-hint warn"; hint.innerText = "未切齊：可填強制險起保日，方便之後一起提醒"; }
 }
