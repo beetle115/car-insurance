@@ -15,10 +15,11 @@ const recordsCol = db.collection("car_insurances");
 const profilesCol = db.collection("profiles");
 
 const OWNER_EMAIL = "beetle115.chen@gmail.com";
-const TEAM_LABELS = { beetle: "甲霖的客戶", hoang: "阮氏秋恒的客戶", jimmy: "俊諺的客戶", p0911: "東東的客戶", angel: "湘的客戶", yiqi: "翊淇的客戶" };
+const TEAM_LABELS = { beetle: "甲霖的客戶", hoang: "阮氏秋恒的客戶", jimmy: "俊諺的客戶", p0911: "東東的客戶", angel: "湘的客戶", yiqi: "翊淇的客戶", diao: "刁哥的客戶" };
 const PEOPLE = {
   "beetle115.chen@gmail.com": "甲霖", "as41877056@gmail.com": "助理", "thuhangnguyen205@gmail.com": "阮氏秋恒",
-  "jimmy7290@gmail.com": "俊諺", "t0911688187@gmail.com": "東東", "angel21535@gmail.com": "湘", "lawbigma@gmail.com": "翊淇"
+  "jimmy7290@gmail.com": "俊諺", "t0911688187@gmail.com": "東東", "angel21535@gmail.com": "湘", "lawbigma@gmail.com": "翊淇",
+  "briskly0405@gmail.com": "刁哥", "iso900235@gmail.com": "刁哥太太"
 };
 const NOTICE_LANG = { hoang: "vi" };
 const DEFAULT_REMIND = [1];            // 預設：起保日前 1 天
