@@ -1,4 +1,4 @@
-// 後台共用：Firebase Admin、推播金鑰、到期計算（與前端 v2/lib.js 同規則）
+// 後台共用：Firebase Admin、推播金鑰、起保日計算（與前端 v2/lib.js 同規則）
 import { initializeApp, getApps, cert } from "firebase-admin/app";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { generateVAPIDKeys, setVapidDetails, sendNotification } from "web-push";

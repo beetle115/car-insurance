@@ -11,7 +11,7 @@ export default async function handler(req, res) {
     const subs = await db.collection("pushSubs").where("uid", "==", user.uid).get();
     let sent = 0;
     for (const d of subs.docs) {
-      if (await push(d, { title: "車險追蹤：測試推播", body: "收到這則就代表到期提醒會正常推播到這台裝置。", url: "/v2/", tag: "test" })) sent++;
+      if (await push(d, { title: "車險追蹤：測試推播", body: "收到這則就代表起保提醒會正常推播到這台裝置。", url: "/v2/", tag: "test" })) sent++;
     }
     res.status(200).json(sent ? { sent } : { sent: 0, error: "沒有已開啟推播的裝置" });
   } catch (e) {

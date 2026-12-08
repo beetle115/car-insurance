@@ -21,7 +21,7 @@ const PEOPLE = {
   "jimmy7290@gmail.com": "俊諺", "t0911688187@gmail.com": "東東", "angel21535@gmail.com": "湘", "lawbigma@gmail.com": "翊淇"
 };
 const NOTICE_LANG = { hoang: "vi" };
-const DEFAULT_REMIND = [1];            // 預設：到期前 1 天
+const DEFAULT_REMIND = [1];            // 預設：起保日前 1 天
 const REMIND_OPTIONS = [[0, "起保當天"], [1, "前 1 天"], [3, "前 3 天"], [7, "前 1 週"], [14, "前 2 週"], [30, "前 1 個月"]];
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
@@ -70,7 +70,7 @@ function urgencyGroup(n) {
 }
 function dueLabel(n) {
   if (n === null) return "沒有日期";
-  if (n < 0) return `已過期 ${-n} 天`;
+  if (n < 0) return `過起保 ${-n} 天`;
   if (n === 0) return "今天起保";
   if (n === 1) return "明天起保";
   return `剩 ${n} 天`;

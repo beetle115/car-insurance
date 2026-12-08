@@ -759,10 +759,10 @@ async function deleteRecord(id) {
   try { await recordsCol.doc(id).delete(); closeAll("drawer"); toast("已刪除"); } catch (e) { alert("刪除失敗：" + e.message); }
 }
 
-// ---------- 到期提醒設定 ----------
+// ---------- 起保提醒設定 ----------
 function openRemind({ list, title, sub, onSave }) {
   const sel = new Set(list || DEFAULT_REMIND);
-  const L = openLayer("modal", `${head(title || "到期提醒", sub || "")}
+  const L = openLayer("modal", `${head(title || "起保提醒", sub || "")}
     <div class="check-list" id="rmList"></div>
     <div class="row" style="align-items:flex-end"><label class="field" style="flex:1"><span>自訂：提前</span><span class="row"><input class="inp" type="number" min="0" max="365" id="rmN" style="width:80px" placeholder="10"><select class="inp" id="rmU" style="width:90px"><option value="1">天</option><option value="7">週</option><option value="30">個月</option></select></span></label><button type="button" class="btn2" id="rmAdd">加入</button></div>
     <div class="muted" style="font-size:12px;line-height:1.6">套用到所有客戶。可以勾選多個，例如「前 1 週」加「前 1 天」，在起保日前的那幾天早上 9 點左右推播。</div>
