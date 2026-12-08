@@ -59,7 +59,15 @@ function cleanDate(dStr) {
 // 倒數以「起保日」為準：先登記續保通知單，客戶繳費後保期才正式啟動
 function dueDate(r) { return r.startDate || r.expiryDate || ""; }
 // 這一期（這個起保日）是否已繳費
-function isPaid(r) { const d = dueDate(r); return !!(d && r.paidFor === d); }
+// 繳費後起保日自動 +1 年，paidFor 記上一期的起保日；離新一期起保日 60 天內就回到「未繳」開始提醒
+const PAID_HIDE_DAYS = 60;
+function isPaid(r) {
+  const d = dueDate(r); if (!d || !r.paidFor) return false;
+  if (r.paidFor === d) return true;                       // 舊資料：標記已繳但沒加年
+  return addYearsIso(r.paidFor, 1) === d && daysBetween(todayIso(), d) > PAID_HIDE_DAYS;
+}
+// 這筆是「繳費後自動加過一年」的（可以復原）
+function isRolledPaid(r) { const d = dueDate(r); return !!(d && r.paidFor && r.paidFor !== d && addYearsIso(r.paidFor, 1) === d); }
 function daysLeft(r, today) { const d = dueDate(r); return d ? daysBetween(today || todayIso(), d) : null; }
 function urgencyGroup(n) {
   if (n === null) return "nodate";

@@ -336,3 +336,8 @@ table.tbl td { padding: 9px 10px; border-top: 1px solid rgba(255,255,255,0.06); 
 }
 @media (max-width: 360px) { .rec .acts svg { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.toast { display: flex; align-items: center; gap: 14px; }
+.toast-act { background: none; border: 0; color: #a5b4fc; font-weight: 800; font-size: 14px; padding: 0; cursor: pointer; }
+.move-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 12px; }
+.move-list button { height: 44px; }
+.rec .paid-tag { color: var(--green2, #34d399); font-weight: 700; }
