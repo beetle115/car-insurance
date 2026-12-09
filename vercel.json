@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/p/:code",
+      "destination": "/api/go?c=:code"
+    },
+    {
       "source": "/__/auth/:path*",
       "destination": "https://carinsurance-d84b5.firebaseapp.com/__/auth/:path*"
     },

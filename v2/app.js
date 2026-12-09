@@ -780,6 +780,7 @@ function tabLog(body, r) {
     <label>建立時間<span class="muted">${t(r.createdAt)}</span></label>
     <label>最近一次續保／更新<span class="muted">${t(r.renewedAt)}</span></label>
     <label>最近一次通知<span class="muted">${t(r.notifiedAt)}${notifiedThisTerm(r) ? "（這期已通知）" : ""}</span></label>
+    <label>客戶點開繳費連結<span class="muted">${t(r.payLinkOpenedAt)}</span></label>
     <label>起保日<span class="muted">${fmtYMD(r.startDate) || "—"}</span></label>
     <label>起保日<span class="muted">${fmtYMD(dueDate(r)) || "—"}</span></label>
     <label>客戶群<span class="muted">${TEAM_LABELS[r.team] || r.team || "—"}</span></label></div>
@@ -822,26 +823,92 @@ async function openRenew(id) {
 }
 
 // ---------- 續保通知 ----------
+// 一鍵傳送：文字＋投保內容照片＋重畫好的超商條碼，QR Code 繳費網址縮成短網址放進文字
 function openNotice(id) {
   const r = byId(id); if (!r) return;
-  let lang = noticeLangOf(r, S.team);
+  let lang = noticeLangOf(r, S.team), info = null, items = [], edited = false, busy = photoCountOf(r) > 0;
+  const name = String(r.plateNumber || r.clientName || "保單").replace(/[\\/:*?"<>|\s]+/g, "-");
   const L = openLayer("modal", `${head("續保通知", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · 起保 ${fmtMD(dueDate(r))}`)}
     <div class="row"><div class="seg" id="ntLang"><button type="button" data-l="zh">中文</button><button type="button" data-l="vi">越南文</button></div><span class="muted" style="font-size:12px;margin-left:auto">可直接修改文字</span></div>
     <textarea class="inp" id="ntText" rows="8" aria-label="通知內容"></textarea>
+    <div id="ntAtt"></div>
     <label class="row" style="font-size:14px;color:#cbd5e1"><input type="checkbox" id="ntMark" checked>記錄為「已通知」（清單上會顯示通知日期）</label>
-    <div class="modal-acts"><button type="button" class="btn2" id="ntCopy">複製文字</button><button type="button" class="btn btn-line" id="ntLine">傳到 LINE</button></div>`);
-  const ta = L.el.querySelector("#ntText");
-  const draw = () => { ta.value = buildNotice(r, lang); L.el.querySelectorAll("#ntLang button").forEach(b => b.classList.toggle("on", b.dataset.l === lang)); };
-  L.el.querySelector("#ntLang").addEventListener("click", (e) => { const b = e.target.closest("[data-l]"); if (b) { lang = b.dataset.l; draw(); } });
-  draw();
+    <button type="button" class="btn btn-line nt-big" id="ntShare"></button>
+    <div class="muted nt-hint">按下後文字會自動複製好，手機跳出分享選單 → 選 LINE → 選客戶 → 送出。若 LINE 只帶圖片沒帶文字，在輸入框長按「貼上」即可。</div>
+    <div class="nt-sub"><button type="button" class="btn2" id="ntCopy">只複製文字</button><button type="button" class="btn2" id="ntLine">只傳文字到 LINE</button></div>`);
+  const ta = L.el.querySelector("#ntText"), att = L.el.querySelector("#ntAtt"), shareBtn = L.el.querySelector("#ntShare");
+  ta.addEventListener("input", () => { edited = true; });
+  const drawText = () => { if (!edited) ta.value = buildNotice(r, lang) + payNoticeLines(info, lang); L.el.querySelectorAll("#ntLang button").forEach(b => b.classList.toggle("on", b.dataset.l === lang)); };
+  const drawAtt = () => {
+    const on = items.filter(x => x.on).length;
+    shareBtn.disabled = busy;
+    shareBtn.textContent = busy ? "整理圖片中…" : on ? `一鍵傳送（文字＋${on} 張圖片）` : "一鍵傳送（文字）";
+    if (busy) { att.innerHTML = `<div class="nt-info">正在辨識繳費單（條碼、QR Code）…</div>`; return; }
+    if (!items.length) { att.innerHTML = ""; return; }
+    const notes = [];
+    if (info) {
+      if (info.ok) notes.push(`✓ 超商條碼 3 段已讀出並通過檢查碼驗算（NT$${info.amount.toLocaleString()}），已重畫成清楚的條碼`);
+      else if (info.kinds.some(k => k === "payslip" || k === "both")) notes.push(`⚠️ 超商條碼沒辦法確認（${escHtml(info.reason)}），改附原本的繳款單照片，建議請助理重拍清楚一點`);
+      if (info.short) notes.push(`🔗 QR Code 繳費網址已縮成 <b>${escHtml(info.short.replace(/^https?:\/\//, ""))}</b> 放進文字`);
+      else if (info.url) notes.push("🔗 QR Code 繳費網址已放進文字（短網址建立失敗，用原網址）");
+    }
+    att.innerHTML = `<div class="sec nt-sec">一起傳的圖片 <span class="muted">（點一下可取消）</span></div>
+      <div class="nt-att">${items.map((x, i) => `<button type="button" class="nt-t${x.on ? "" : " off"}${x.wide ? " wide" : ""}" data-t="${i}" aria-pressed="${x.on}"><img src="${x.src}" alt="${escHtml(x.label)}"><span class="ck">${x.on ? "✓" : ""}</span><span class="lb">${escHtml(x.label)}</span></button>`).join("")}</div>
+      ${notes.length ? `<div class="nt-info">${notes.join("<br>")}</div>` : ""}`;
+  };
+  att.addEventListener("click", (e) => { const t = e.target.closest("[data-t]"); if (t) { const x = items[Number(t.dataset.t)]; x.on = !x.on; drawAtt(); } });
+  L.el.querySelector("#ntLang").addEventListener("click", (e) => { const b = e.target.closest("[data-l]"); if (b) { lang = b.dataset.l; edited = false; drawText(); } });
+  drawText(); drawAtt();
+  (async () => {
+    if (!busy) return;
+    try {
+      const photos = await loadPhotos(r);
+      const key = apiKey();
+      info = r.payInfo && r.payInfo.sig === photoSig(photos) ? r.payInfo : await analyzePayment(r, photos, key, S.user);
+      if (key && info !== r.payInfo) recordsCol.doc(id).update({ payInfo: info }).catch(() => {});
+      const files = await Promise.all(photos.map(async (src, i) => { const b = await (await fetch(src)).blob(); return new File([b], `${name}-${i + 1}.jpg`, { type: b.type || "image/jpeg" }); }));
+      const LABEL = { policy: "投保內容", payslip: "繳款單", both: "投保內容", other: "其他照片" };
+      items = photos.map((src, i) => {
+        const k = info.kinds[i] || "other";
+        return { src, file: files[i], label: LABEL[k] || "其他照片", on: k === "policy" || k === "both" || (k === "payslip" && !info.ok) };
+      });
+      if (info.ok) {
+        const f = await storeBarcodeFile(info, name);
+        const at = items.findIndex(x => !x.on);
+        items.splice(at < 0 ? items.length : at, 0, { src: URL.createObjectURL(f), file: f, label: "超商條碼", on: true, wide: true });
+      }
+      if (!items.some(x => x.on)) items.forEach(x => { x.on = true; });  // 都分辨不出來就全部附上
+    } catch (e) { toast("圖片整理失敗：" + (e.message || "")); }
+    busy = false; if (L.el.isConnected) { drawText(); drawAtt(); }
+  })();
   const mark = async () => { if (L.el.querySelector("#ntMark").checked) { try { await recordsCol.doc(id).update({ notifiedAt: FV.serverTimestamp(), notifiedFor: dueDate(r) }); } catch (e) {} } };
+  const copyText = () => navigator.clipboard.writeText(ta.value).catch(() => { ta.select(); document.execCommand("copy"); });
+  shareBtn.addEventListener("click", async () => {
+    const files = items.filter(x => x.on).map(x => x.file), text = ta.value;
+    copyText();  // 先複製好：LINE 若只收圖片，貼上就有文字
+    const mobile = /iPhone|iPad|Android/i.test(navigator.userAgent);
+    if (mobile && navigator.share) {
+      const data = files.length ? { files, text } : { text };
+      try {
+        if (files.length && !(navigator.canShare && navigator.canShare(data))) throw new Error("這台手機不支援一次分享多個檔案");
+        await navigator.share(data);
+        await mark(); closeLayer(L); toast(`已傳送【${r.clientName || r.plateNumber}】續保通知`); return;
+      } catch (e) { if (e.name === "AbortError") return; toast(e.message || "分享失敗，改用下載"); }
+    }
+    // 電腦：文字已複製，圖片直接下載
+    for (const f of files) {
+      const url = URL.createObjectURL(f), a = document.createElement("a");
+      a.href = url; a.download = f.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      await new Promise(res => setTimeout(res, 250));
+    }
+    await mark(); closeLayer(L); toast(files.length ? `文字已複製，${files.length} 張圖片已下載` : "文字已複製");
+  });
   L.el.querySelector("#ntCopy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(ta.value); } catch (e) { ta.select(); document.execCommand("copy"); }
-    await mark(); closeLayer(L); toast(`已複製【${r.clientName || r.plateNumber}】續保通知`);
+    await copyText(); await mark(); closeLayer(L); toast(`已複製【${r.clientName || r.plateNumber}】續保通知`);
   });
   L.el.querySelector("#ntLine").addEventListener("click", async () => {
-    const url = "https://line.me/R/share?text=" + encodeURIComponent(ta.value);
-    window.open(url, "_blank");
+    window.open("https://line.me/R/share?text=" + encodeURIComponent(ta.value), "_blank");
     await mark(); closeLayer(L);
   });
 }
