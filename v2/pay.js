@@ -156,10 +156,8 @@ async function analyzePayment(r, photos, apiKey, user) {
 function payNoticeLines(info, lang) {
   if (!info) return "";
   const out = [];
-  if (lang === "vi") {
-    if (info.ok) out.push(`🏪 Mã vạch thanh toán tại cửa hàng tiện lợi (7-11 / FamilyMart / Hi-Life / OK) ở ảnh đính kèm${info.amount ? `, số tiền NT$${info.amount.toLocaleString()}` : ""}${info.deadline ? `, hạn chót ${fmtMD(info.deadline)}` : ""}.`);
-    if (info.short || info.url) out.push(`💳 Thanh toán online: ${info.short || info.url}`);
-  } else {
+  if (lang === "vi") return "";  // 越南文內文維持原樣（甲霖指定），圖片照常附上
+  {
     if (info.ok) out.push(`🏪 超商繳費：附上繳費條碼，到 7-11／全家／萊爾富／OK 出示即可${info.amount ? `（NT$${info.amount.toLocaleString()}` : ""}${info.deadline ? `，期限 ${fmtMD(info.deadline)}` : ""}${info.amount ? "）" : ""}`);
     if (info.short || info.url) out.push(`💳 線上繳費（LINE Pay／信用卡）：${info.short || info.url}`);
   }
