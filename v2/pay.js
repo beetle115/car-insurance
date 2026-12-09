@@ -158,8 +158,10 @@ function payNoticeLines(info, lang) {
   const out = [];
   if (lang === "vi") return "";  // 越南文內文維持原樣（甲霖指定），圖片照常附上
   {
-    if (info.ok) out.push(`🏪 超商繳費：條碼見附圖${info.deadline ? `（${fmtMD(info.deadline)} 前）` : ""}`);
-    if (info.short || info.url) out.push(`💳 線上繳費：${info.short || info.url}`);
+    const link = info.short || info.url;
+    if (info.ok && link) out.push(`附上超商繳費條碼與線上繳費連結\n${link}`);
+    else if (info.ok) out.push("附上超商繳費條碼");
+    else if (link) out.push(`附上線上繳費連結\n${link}`);
   }
   return out.length ? "\n" + out.join("\n") : "";
 }
