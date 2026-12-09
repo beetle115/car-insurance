@@ -18,12 +18,12 @@ const profilesCol = db.collection("profiles");
 const photosCol = db.collection("recordPhotos");   // 保單照片另外存，點「照片」才下載
 
 const OWNER_EMAIL = "beetle115.chen@gmail.com";
-const TEAM_LABELS = { beetle: "甲霖的客戶", hoang: "阮氏秋恒的客戶", jimmy: "俊諺的客戶", p0911: "東東的客戶", angel: "湘的客戶", yiqi: "翊淇的客戶", diao: "刁哥的客戶", kairou: "凱柔的客戶", qiuqiu: "邱邱的客戶" };
+const TEAM_LABELS = { beetle: "甲霖的客戶", hoang: "阮氏秋恒的客戶", jimmy: "俊諺的客戶", p0911: "東東的客戶", angel: "湘的客戶", yiqi: "翊淇的客戶", diao: "刁哥的客戶", kairou: "凱柔的客戶", qiuqiu: "邱邱的客戶", yumin: "玉敏的客戶" };
 const PEOPLE = {
   "beetle115.chen@gmail.com": "甲霖", "as41877056@gmail.com": "助理", "thuhangnguyen205@gmail.com": "阮氏秋恒",
   "jimmy7290@gmail.com": "俊諺", "t0911688187@gmail.com": "東東", "angel21535@gmail.com": "湘", "lawbigma@gmail.com": "翊淇",
   "briskly0405@gmail.com": "刁哥", "iso900235@gmail.com": "刁哥太太",
-  "rouuu12@gmail.com": "凱柔", "jerry19950407@gmail.com": "邱邱"
+  "rouuu12@gmail.com": "凱柔", "jerry19950407@gmail.com": "邱邱", "kitty24272003@gmail.com": "玉敏"
 };
 const NOTICE_LANG = { hoang: "vi" };
 const DEFAULT_REMIND = [1];            // 預設：起保日前 1 天
