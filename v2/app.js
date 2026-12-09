@@ -1022,18 +1022,24 @@ function openMove(id) {
       } else dups = [];
     } catch (err) { dups = null; }
     b.disabled = false; b.textContent = label;
-    let toTrash = false;
+    let toTrash = false, replace = false;
     if (dups && dups.length) {
       const pick = await dupBox(r, dups[0], dups.length, to);
       if (!pick) return;
-      toTrash = pick === "trash";
+      toTrash = pick === "trash"; replace = pick === "replace";
     } else {
       const note = dups === null ? "<br><span class=\"muted\">（沒辦法讀取對方清單，這次沒有比對重複）</span>" : "";
       if (!(await confirmBox("確定移過去？", `把 ${escHtml(r.clientName || r.plateNumber || "這筆")} 移到「${TEAM_LABELS[to]}」。${note}`, "確定移過去"))) return;
     }
     if (!(await doMove(r, to, toTrash, toTrash ? dups[0].id : null))) return;
-    closeAll("drawer"); closeLayer(L); toast(toTrash ? `已移到「${TEAM_LABELS[to]}」的垃圾桶（${TRASH_DAYS} 天內可救回）` : `已移到「${TEAM_LABELS[to]}」`);
+    if (replace) await trashReplaced(dups[0].id, id);
+    closeAll("drawer"); closeLayer(L); toast(toTrash ? `已移到「${TEAM_LABELS[to]}」的垃圾桶（${TRASH_DAYS} 天內可救回）` : replace ? `已覆蓋「${TEAM_LABELS[to]}」原有的資料（舊的在對方垃圾桶）` : `已移到「${TEAM_LABELS[to]}」`);
   });
+}
+// 覆蓋：對方原本那筆放進對方垃圾桶（可救回）
+async function trashReplaced(oldId, newId) {
+  try { await recordsCol.doc(oldId).update({ deletedAt: FV.serverTimestamp(), deletedBy: S.user.email, replacedBy: newId }); }
+  catch (err) { alert("新資料已移過去，但對方原本那筆沒放進垃圾桶：" + err.message); }
 }
 // 實際搬移：主資料＋資料卡＋照片；toTrash 時直接放進對方垃圾桶（救回時回到對方客戶群）
 async function doMove(r, to, toTrash, dupId) {
@@ -1067,6 +1073,7 @@ function dupBox(mine, theirs, count, to) {
       <div class="dup-cmp">${card("你要移過去的", mine)}${card("對方已經有的", theirs)}</div>
       <div class="dup-opt">
         <button type="button" class="btn" data-p="trash">移到${escHtml(whoName)}的垃圾桶<small>這筆移過去後直接放進對方的垃圾桶，${TRASH_DAYS} 天內可救回；救回時回到${escHtml(who)}</small></button>
+        <button type="button" class="btn2" data-p="replace">覆蓋對方原有的資料<small>用你這筆取代；對方原本那筆放進對方垃圾桶，${TRASH_DAYS} 天內可救回</small></button>
         <button type="button" class="btn2" data-p="keep">兩筆都留<small>照常移過去，對方清單會有兩筆</small></button>
         <button type="button" class="btn2 dup-cancel" data-close>取消，不移了</button>
       </div>`, () => res(null));
@@ -1139,15 +1146,16 @@ async function openSort() {
       try { await recordsCol.doc(id).update({ mineConfirmed: true }); r.mineConfirmed = true; toast("已標記為你的客戶，不會再提醒"); } catch (err) { alert("儲存失敗：" + err.message); }
       return draw();
     }
-    let toTrash = false;
+    let toTrash = false, replace = false;
     if (kind === "plate") {
       const pick = await dupBox(r, m, n, m.team); if (!pick) return;
-      toTrash = pick === "trash";
+      toTrash = pick === "trash"; replace = pick === "replace";
     } else if (!(await confirmBox("確定移過去？", `把 ${escHtml(r.clientName || r.plateNumber || "這筆")} 移到「${TEAM_LABELS[m.team]}」。<br><span class="muted">只有姓名相同，請確認是同一個人。</span>`, "確定移過去"))) return;
     b.disabled = true;
     if (!(await doMove(r, m.team, toTrash, toTrash ? m.id : null))) { b.disabled = false; return; }
+    if (replace) { await trashReplaced(m.id, id); OTHERS.list = OTHERS.list.filter(x => x.id !== m.id); }
     S.records = S.records.filter(x => x.id !== id);
-    toast(toTrash ? `已移到「${TEAM_LABELS[m.team]}」的垃圾桶（${TRASH_DAYS} 天內可救回）` : `已移到「${TEAM_LABELS[m.team]}」`);
+    toast(toTrash ? `已移到「${TEAM_LABELS[m.team]}」的垃圾桶（${TRASH_DAYS} 天內可救回）` : replace ? `已覆蓋「${TEAM_LABELS[m.team]}」原有的資料（舊的在對方垃圾桶）` : `已移到「${TEAM_LABELS[m.team]}」`);
     draw(); render();
   });
 }
