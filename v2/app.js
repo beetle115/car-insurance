@@ -686,10 +686,56 @@ async function tabProfile(body, r) {
 $("profCamInput").addEventListener("change", (e) => PROF && PROF.handle(Array.from(e.target.files || [])));
 $("profAlbumInput").addEventListener("change", (e) => PROF && PROF.handle(Array.from(e.target.files || [])));
 
-// 投保內容
-function tabCoverage(body, r) {
-  const cov = r.coverage || {}, cs = compState(r);
-  body.innerHTML = `<div class="row" style="justify-content:space-between"><span class="sec" id="covCount"></span><span class="muted" style="font-size:12px">${!cs.has ? "強制險：未含" : cs.aligned ? "強制險：有（已切齊）" : `強制險：有（未切齊${cs.compStart ? "，" + fmtRocMD(cs.compStart) + " 起保" : ""}）`}</span></div>
+// 投保內容：平常只列出有投保的項目；還沒填但有照片時，自動用 AI 讀所有投保內容照片並存起來（可再按「修改」改）
+async function readCoverageFromPhotos(r) {
+  const key = apiKey(); if (!key) throw new Error("還沒設定 AI 金鑰");
+  const photos = await loadPhotos(r); if (!photos.length) throw new Error("沒有照片");
+  // 有辨識過照片類型就只讀投保內容那幾張，否則每張都讀
+  const kinds = r.payInfo && r.payInfo.sig === photoSig(photos) ? r.payInfo.kinds : null;
+  const use = photos.filter((p, i) => !kinds || kinds[i] === "policy" || kinds[i] === "both");
+  const res = await Promise.all((use.length ? use : photos).map(p => geminiCall(key, COVERAGE_PROMPT, p, 700).then(normalizeCoverage).catch(() => ({}))));
+  const out = {};
+  for (const c of res) for (const [k, v] of Object.entries(c)) {
+    if (!out[k]) out[k] = { ...v };
+    else { if (!out[k].amount && v.amount) out[k].amount = v.amount; if ("type" in v && !out[k].type && v.type) out[k].type = v.type; }
+  }
+  const fields = { coverage: out, coverageCount: coverageCount(out), coverageAI: true, coverageReadSig: photoSig(photos), coverageReadAt: FV.serverTimestamp() };
+  await recordsCol.doc(r.id).update(fields);
+  return fields;
+}
+function tabCoverage(body, r, opts) {
+  opts = opts || {};
+  const cov = r.coverage || {}, cs = compState(r), n = coverageCount(cov);
+  const compTxt = !cs.has ? "強制險：未含" : cs.aligned ? "強制險：有（已切齊）" : `強制險：有（未切齊${cs.compStart ? "，" + fmtRocMD(cs.compStart) + " 起保" : ""}）`;
+  const again = () => { if (DR && DR.id === r.id && DR.tab === "coverage") tabCoverage(body, r, opts.next || {}); };
+  body.onclick = null;
+  // 自動讀取：沒有投保內容、有照片、這組照片還沒讀過
+  if (!opts.edit && !n && photoCountOf(r) > 0 && apiKey() && !r.coverageReadSig && !opts.tried) {
+    body.innerHTML = `<div class="muted" style="padding:20px 0">正在從照片讀取投保內容…</div>`;
+    readCoverageFromPhotos(r).then(f => { Object.assign(r, f); toast(f.coverageCount ? `已從照片讀到 ${f.coverageCount} 項` : "照片上沒有讀到投保項目"); })
+      .catch(e => toast("讀取失敗：" + (e.message || "")))
+      .finally(() => { opts.next = { tried: true }; again(); });
+    return;
+  }
+  if (!opts.edit) {
+    const items = COVERAGE_ITEMS.filter(it => cov[it.key] && cov[it.key].on);
+    body.innerHTML = `<div class="row" style="justify-content:space-between"><span class="sec">已投保 ${n} 項${n && r.coverageAI ? ' <span class="ai-tag">AI 讀取</span>' : ""}</span><span class="muted" style="font-size:12px">${compTxt}</span></div>
+      ${items.length ? `<div class="check-list">${items.map(it => { const v = cov[it.key]; return `<div class="cov-view"><span>${it.name}${it.hasType && v.type ? ` <b>${escHtml(v.type)}</b>` : ""}</span><span class="muted">${escHtml(v.amount || "")}</span></div>`; }).join("")}</div>`
+        : `<div class="muted" style="padding:12px 0">${photoCountOf(r) ? "照片上沒有讀到投保項目，可以按「修改」自己填" : "還沒有投保內容，可以到「照片」加保單照片，或按「修改」自己填"}</div>`}
+      ${r.coverageNote ? `<div class="muted" style="font-size:13px">備註：${escHtml(r.coverageNote)}</div>` : ""}
+      <div class="modal-acts">${photoCountOf(r) && apiKey() ? '<button type="button" class="btn2" id="covReread">從照片重新讀取</button>' : ""}<button type="button" class="btn" id="covEdit">修改</button></div>`;
+    body.onclick = (e) => {
+      if (e.target.closest("#covEdit")) tabCoverage(body, byId(r.id) || r, { edit: true });
+      else if (e.target.closest("#covReread")) {
+        body.innerHTML = `<div class="muted" style="padding:20px 0">正在從照片讀取投保內容…</div>`;
+        readCoverageFromPhotos(byId(r.id) || r).then(f => { Object.assign(r, f); toast(`已從照片讀到 ${f.coverageCount} 項`); })
+          .catch(err => toast("讀取失敗：" + (err.message || ""))).finally(() => { opts.next = { tried: true }; again(); });
+      }
+    };
+    return;
+  }
+  // 修改：列出全部項目，可勾選、填保額
+  body.innerHTML = `<div class="row" style="justify-content:space-between"><span class="sec" id="covCount"></span><span class="muted" style="font-size:12px">${compTxt}</span></div>
     <div class="check-list" id="covList">${COVERAGE_ITEMS.map(it => {
       const v = cov[it.key] || {};
       return `<div class="cov-row"><label class="nm"><input type="checkbox" data-k="${it.key}" ${v.on ? "checked" : ""}>${it.name}</label>
@@ -697,7 +743,7 @@ function tabCoverage(body, r) {
         <input class="inp" data-a="${it.key}" value="${escHtml(v.amount || "")}" placeholder="${it.ph}" aria-label="${it.name}保額"></div>`;
     }).join("")}</div>
     <label class="field"><span>投保備註</span><input class="inp" id="covNote" value="${escHtml(r.coverageNote || "")}" placeholder="例：明年考慮加竊盜險"></label>
-    <div class="modal-acts"><button type="button" class="btn" id="covSave">儲存</button></div>`;
+    <div class="modal-acts"><button type="button" class="btn2" id="covCancel">取消</button><button type="button" class="btn" id="covSave">儲存</button></div>`;
   const read = () => {
     const out = {};
     COVERAGE_ITEMS.forEach(it => {
@@ -714,10 +760,14 @@ function tabCoverage(body, r) {
     upd();
   });
   body.querySelector("#covList").addEventListener("change", upd);
+  body.querySelector("#covCancel").addEventListener("click", () => tabCoverage(body, byId(r.id) || r, { tried: true }));
   body.querySelector("#covSave").addEventListener("click", async () => {
-    const c = read();
-    try { await recordsCol.doc(r.id).update({ coverage: c, coverageCount: coverageCount(c), coverageNote: body.querySelector("#covNote").value.trim() }); toast("投保內容已儲存"); }
-    catch (e) { alert("儲存失敗：" + e.message); }
+    const c = read(), note = body.querySelector("#covNote").value.trim();
+    try {
+      await recordsCol.doc(r.id).update({ coverage: c, coverageCount: coverageCount(c), coverageNote: note, coverageAI: false });
+      Object.assign(r, { coverage: c, coverageCount: coverageCount(c), coverageNote: note, coverageAI: false });
+      toast("投保內容已儲存"); tabCoverage(body, r, { tried: true });
+    } catch (e) { alert("儲存失敗：" + e.message); }
   });
   upd();
 }
