@@ -243,15 +243,15 @@ function buildNotice(r, lang) {
       `Đóng phí xong anh/chị nhớ chụp giúp em biên lai hoặc ảnh màn hình nhé.`;
   }
   let monthDay = ""; if (due) { const p = due.split("-"); monthDay = `${parseInt(p[1], 10)}月${parseInt(p[2], 10)}日`; }
-  const feeLine = feeNum > 0 ? `💰 續保參考保費：約 NT$ ${feeNum.toLocaleString()} 元\n` : "";
+  // 中文短版（2026-12-09 甲霖要求整段改短）；繳費方式兩行會插在最後一行之前
+  const feeLine = feeNum > 0 ? `💰 續保保費：約 NT$${feeNum.toLocaleString()}\n` : "";
   let warn = "";
-  if (!cst.has) warn = "⚠️ 提醒：此件原無投保強制險，本次建議一併投保完整保障。\n";
-  else if (!cst.aligned) warn = `⚠️ 提醒：您的強制險${cst.compStart ? "（" + fmtRocMD(cst.compStart) + " 起保）" : ""}與任意險到期日不同，本次建議一併切齊，之後只要記一個到期日。\n`;
-  return `${givenNameOf(r.clientName)}您好！🌸\n` +
-    `提醒您，您的愛車【${r.plateNumber || ""}】（${r.company || "產險"}）車險即將於 ${monthDay || dateStr} 到期囉！\n` +
+  if (!cst.has) warn = "⚠️ 原本沒有強制險，建議這次一起保\n";
+  else if (!cst.aligned) warn = "⚠️ 強制險到期日不同，建議這次一起切齊\n";
+  return `${givenNameOf(r.clientName)}您好🌸\n` +
+    `您的愛車【${r.plateNumber || ""}】（${r.company || "產險"}）車險即將於 ${monthDay || dateStr} 到期囉！\n` +
     feeLine + warn +
-    `為確保您的行車保障不中斷，已為您準備好續保試算及繳款單，若需調整方案或有任何問題，隨時回覆我為您處理喔！祝您行車平安順心 😊\n` +
-    `提醒繳完幫我拍一下收據或截圖喔。`;
+    `有問題隨時找我，繳完幫我拍收據喔 😊`;
 }
 
 // ---------- 資料卡日期 ----------
