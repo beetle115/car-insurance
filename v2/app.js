@@ -826,10 +826,12 @@ async function openRenew(id) {
 // 一鍵傳送：文字＋投保內容照片＋重畫好的超商條碼，QR Code 繳費網址縮成短網址放進文字
 function openNotice(id) {
   const r = byId(id); if (!r) return;
-  let lang = noticeLangOf(r, S.team), info = null, items = [], edited = false, busy = photoCountOf(r) > 0;
+  // 越南文只給阮氏秋恒的客戶群（NOTICE_LANG），其他人只有中文、不顯示切換
+  const viTeam = NOTICE_LANG[r.team || S.team] === "vi";
+  let lang = viTeam ? noticeLangOf(r, S.team) : "zh", info = null, items = [], edited = false, busy = photoCountOf(r) > 0;
   const name = String(r.plateNumber || r.clientName || "保單").replace(/[\\/:*?"<>|\s]+/g, "-");
   const L = openLayer("modal", `${head("續保通知", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · 起保 ${fmtMD(dueDate(r))}`)}
-    <div class="row"><div class="seg" id="ntLang"><button type="button" data-l="zh">中文</button><button type="button" data-l="vi">越南文</button></div><span class="muted" style="font-size:12px;margin-left:auto">可直接修改文字</span></div>
+    <div class="row">${viTeam ? `<div class="seg" id="ntLang"><button type="button" data-l="zh">中文</button><button type="button" data-l="vi">越南文</button></div>` : ""}<span class="muted" style="font-size:12px;margin-left:auto">可直接修改文字</span></div>
     <textarea class="inp" id="ntText" rows="11" aria-label="通知內容"></textarea>
     <div id="ntAtt"></div>
     <label class="row" style="font-size:14px;color:#cbd5e1"><input type="checkbox" id="ntMark" checked>記錄為「已通知」（清單上會顯示通知日期）</label>
@@ -857,7 +859,7 @@ function openNotice(id) {
       ${notes.length ? `<div class="nt-info">${notes.join("<br>")}</div>` : ""}`;
   };
   att.addEventListener("click", (e) => { const t = e.target.closest("[data-t]"); if (t) { const x = items[Number(t.dataset.t)]; x.on = !x.on; drawAtt(); } });
-  L.el.querySelector("#ntLang").addEventListener("click", (e) => { const b = e.target.closest("[data-l]"); if (b) { lang = b.dataset.l; edited = false; drawText(); } });
+  if (viTeam) L.el.querySelector("#ntLang").addEventListener("click", (e) => { const b = e.target.closest("[data-l]"); if (b) { lang = b.dataset.l; edited = false; drawText(); } });
   drawText(); drawAtt();
   (async () => {
     if (!busy) return;
