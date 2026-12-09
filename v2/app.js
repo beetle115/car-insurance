@@ -830,7 +830,7 @@ function openNotice(id) {
   const name = String(r.plateNumber || r.clientName || "保單").replace(/[\\/:*?"<>|\s]+/g, "-");
   const L = openLayer("modal", `${head("續保通知", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · 起保 ${fmtMD(dueDate(r))}`)}
     <div class="row"><div class="seg" id="ntLang"><button type="button" data-l="zh">中文</button><button type="button" data-l="vi">越南文</button></div><span class="muted" style="font-size:12px;margin-left:auto">可直接修改文字</span></div>
-    <textarea class="inp" id="ntText" rows="8" aria-label="通知內容"></textarea>
+    <textarea class="inp" id="ntText" rows="11" aria-label="通知內容"></textarea>
     <div id="ntAtt"></div>
     <label class="row" style="font-size:14px;color:#cbd5e1"><input type="checkbox" id="ntMark" checked>記錄為「已通知」（清單上會顯示通知日期）</label>
     <button type="button" class="btn btn-line nt-big" id="ntShare"></button>
@@ -838,7 +838,7 @@ function openNotice(id) {
     <div class="nt-sub"><button type="button" class="btn2" id="ntCopy">只複製文字</button><button type="button" class="btn2" id="ntLine">只傳文字到 LINE</button></div>`);
   const ta = L.el.querySelector("#ntText"), att = L.el.querySelector("#ntAtt"), shareBtn = L.el.querySelector("#ntShare");
   ta.addEventListener("input", () => { edited = true; });
-  const drawText = () => { if (!edited) ta.value = buildNotice(r, lang) + payNoticeLines(info, lang); L.el.querySelectorAll("#ntLang button").forEach(b => b.classList.toggle("on", b.dataset.l === lang)); };
+  const drawText = () => { if (!edited) { const t = buildNotice(r, lang), extra = payNoticeLines(info, lang), cut = t.lastIndexOf("\n"); ta.value = extra && cut > 0 ? t.slice(0, cut) + extra + t.slice(cut) : t + extra; } L.el.querySelectorAll("#ntLang button").forEach(b => b.classList.toggle("on", b.dataset.l === lang)); };
   const drawAtt = () => {
     const on = items.filter(x => x.on).length;
     shareBtn.disabled = busy;
