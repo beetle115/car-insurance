@@ -962,9 +962,29 @@ function openMove(id) {
   L.el.querySelector(".move-list").addEventListener("click", async (e) => {
     const b = e.target.closest("[data-t]"); if (!b) return;
     const to = b.dataset.t;
-    if (!(await confirmBox("確定移過去？", `把 ${escHtml(r.clientName || r.plateNumber || "這筆")} 移到「${TEAM_LABELS[to]}」。`, "確定移過去"))) return;
+    b.disabled = true; const label = b.textContent; b.textContent = "比對中…";
+    let dups = null;
     try {
-      await recordsCol.doc(id).update({ team: to, movedFrom: S.team, movedBy: S.user.email, movedAt: FV.serverTimestamp() });
+      const plate = normPlate(r.plateNumber);
+      if (plate) {
+        const snap = await recordsCol.where("team", "==", to).get();
+        dups = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(x => x.id !== id && !x.deletedAt && normPlate(x.plateNumber) === plate);
+      } else dups = [];
+    } catch (err) { dups = null; }
+    b.disabled = false; b.textContent = label;
+    let toTrash = false;
+    if (dups && dups.length) {
+      const pick = await dupBox(r, dups[0], dups.length, to);
+      if (!pick) return;
+      toTrash = pick === "trash";
+    } else {
+      const note = dups === null ? "<br><span class=\"muted\">（沒辦法讀取對方清單，這次沒有比對重複）</span>" : "";
+      if (!(await confirmBox("確定移過去？", `把 ${escHtml(r.clientName || r.plateNumber || "這筆")} 移到「${TEAM_LABELS[to]}」。${note}`, "確定移過去"))) return;
+    }
+    const upd = { team: to, movedFrom: S.team, movedBy: S.user.email, movedAt: FV.serverTimestamp() };
+    if (toTrash) Object.assign(upd, { deletedAt: FV.serverTimestamp(), deletedBy: S.user.email, dupOf: dups[0].id });
+    try {
+      await recordsCol.doc(id).update(upd);
     } catch (err) { alert("移動失敗：" + (/permission/i.test(err.message) ? "這個帳號沒有權限寫入對方的客戶群，請用甲霖的帳號操作。" : err.message)); return; }
     try {
       const pref = profilesCol.doc(id); const ps = await pref.get();
@@ -975,7 +995,26 @@ function openMove(id) {
       }
     } catch (err) { /* 資料卡搬移失敗不影響主資料 */ }
     try { if (r.photoCount && !inlinePhotos(r)) await photosCol.doc(id).update({ team: to }); } catch (err) { /* 照片搬移失敗不影響主資料 */ }
-    closeAll("drawer"); closeLayer(L); toast(`已移到「${TEAM_LABELS[to]}」`);
+    closeAll("drawer"); closeLayer(L); toast(toTrash ? `已移到「${TEAM_LABELS[to]}」的垃圾桶（${TRASH_DAYS} 天內可救回）` : `已移到「${TEAM_LABELS[to]}」`);
+  });
+}
+// 移過去前發現對方已有同車牌：讓甲霖選「移到對方垃圾桶」／「兩筆都留」／取消
+function dupBox(mine, theirs, count, to) {
+  const who = TEAM_LABELS[to], whoName = who.replace(/的客戶$/, "");
+  const card = (tag, x) => {
+    const made = x.createdAt && x.createdAt.toDate ? fmtYMD(x.createdAt.toDate().toISOString().slice(0, 10)) : "";
+    return `<div><span class="tag">${tag}</span><b>${escHtml(x.clientName || "—")} · ${escHtml(x.plateNumber || "")}</b>${escHtml(x.company || "—")} · 起保 ${fmtYMD(dueDate(x)) || "—"}<br>照片 ${photoCountOf(x)} 張${made ? ` · ${made} 建立` : ""}</div>`;
+  };
+  return new Promise(res => {
+    const L = openLayer("modal", `${head(`${escHtml(whoName)}那邊已經有這台車`, `移到「${escHtml(who)}」前比對到重複（車牌相同）`)}
+      <div class="dup-warn">「${escHtml(who)}」裡已經有 <b>${escHtml(theirs.plateNumber || "")}</b>${count > 1 ? `（共 ${count} 筆）` : ""}，你要怎麼處理這一筆？</div>
+      <div class="dup-cmp">${card("你要移過去的", mine)}${card("對方已經有的", theirs)}</div>
+      <div class="dup-opt">
+        <button type="button" class="btn" data-p="trash">移到${escHtml(whoName)}的垃圾桶<small>這筆移過去後直接放進對方的垃圾桶，${TRASH_DAYS} 天內可救回；救回時回到${escHtml(who)}</small></button>
+        <button type="button" class="btn2" data-p="keep">兩筆都留<small>照常移過去，對方清單會有兩筆</small></button>
+        <button type="button" class="btn2 dup-cancel" data-close>取消，不移了</button>
+      </div>`, () => res(null));
+    L.el.querySelectorAll("[data-p]").forEach(b => b.addEventListener("click", () => { L.onClose = null; closeLayer(L); res(b.dataset.p); }));
   });
 }
 
