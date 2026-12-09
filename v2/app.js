@@ -145,7 +145,7 @@ function render() {
   document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === S.view));
   document.querySelectorAll("[data-veh]").forEach(b => b.classList.toggle("on", b.dataset.veh === S.veh));
   $("filterNote").textContent = S.tile ? "已篩選（再點一次數字卡取消）" : `共 ${all.length} 筆`;
-  renderList();
+  renderList(); renderSortHint();
 }
 const ICON = {
   msg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>',
@@ -1031,22 +1031,28 @@ function openMove(id) {
       const note = dups === null ? "<br><span class=\"muted\">（沒辦法讀取對方清單，這次沒有比對重複）</span>" : "";
       if (!(await confirmBox("確定移過去？", `把 ${escHtml(r.clientName || r.plateNumber || "這筆")} 移到「${TEAM_LABELS[to]}」。${note}`, "確定移過去"))) return;
     }
-    const upd = { team: to, movedFrom: S.team, movedBy: S.user.email, movedAt: FV.serverTimestamp() };
-    if (toTrash) Object.assign(upd, { deletedAt: FV.serverTimestamp(), deletedBy: S.user.email, dupOf: dups[0].id });
-    try {
-      await recordsCol.doc(id).update(upd);
-    } catch (err) { alert("移動失敗：" + (/permission/i.test(err.message) ? "這個帳號沒有權限寫入對方的客戶群，請用甲霖的帳號操作。" : err.message)); return; }
-    try {
-      const pref = profilesCol.doc(id); const ps = await pref.get();
-      if (ps.exists) {
-        await pref.update({ team: to });
-        const photos = await pref.collection("photos").where("team", "==", S.team).get();
-        for (const d of photos.docs) await d.ref.update({ team: to });
-      }
-    } catch (err) { /* 資料卡搬移失敗不影響主資料 */ }
-    try { if (r.photoCount && !inlinePhotos(r)) await photosCol.doc(id).update({ team: to }); } catch (err) { /* 照片搬移失敗不影響主資料 */ }
+    if (!(await doMove(r, to, toTrash, toTrash ? dups[0].id : null))) return;
     closeAll("drawer"); closeLayer(L); toast(toTrash ? `已移到「${TEAM_LABELS[to]}」的垃圾桶（${TRASH_DAYS} 天內可救回）` : `已移到「${TEAM_LABELS[to]}」`);
   });
+}
+// 實際搬移：主資料＋資料卡＋照片；toTrash 時直接放進對方垃圾桶（救回時回到對方客戶群）
+async function doMove(r, to, toTrash, dupId) {
+  const id = r.id, from = r.team || S.team;
+  const upd = { team: to, movedFrom: from, movedBy: S.user.email, movedAt: FV.serverTimestamp() };
+  if (toTrash) Object.assign(upd, { deletedAt: FV.serverTimestamp(), deletedBy: S.user.email, dupOf: dupId || "" });
+  try {
+    await recordsCol.doc(id).update(upd);
+  } catch (err) { alert("移動失敗：" + (/permission/i.test(err.message) ? "這個帳號沒有權限寫入對方的客戶群，請用甲霖的帳號操作。" : err.message)); return false; }
+  try {
+    const pref = profilesCol.doc(id); const ps = await pref.get();
+    if (ps.exists) {
+      await pref.update({ team: to });
+      const photos = await pref.collection("photos").where("team", "==", from).get();
+      for (const d of photos.docs) await d.ref.update({ team: to });
+    }
+  } catch (err) { /* 資料卡搬移失敗不影響主資料 */ }
+  try { if (r.photoCount && !inlinePhotos(r)) await photosCol.doc(id).update({ team: to }); } catch (err) { /* 照片搬移失敗不影響主資料 */ }
+  return true;
 }
 // 移過去前發現對方已有同車牌：讓甲霖選「移到對方垃圾桶」／「兩筆都留」／取消
 function dupBox(mine, theirs, count, to) {
@@ -1068,6 +1074,83 @@ function dupBox(mine, theirs, count, to) {
   });
 }
 
+// ---------- 整理：可能是夥伴的客戶（助理用甲霖帳號建檔，混進別人的客戶） ----------
+// 只在「甲霖的客戶」顯示；只給建議，一律按了才移（不自動移）
+function sortOn() { return S.isOwner && S.team === MOVE_FROM_TEAM; }
+const OTHERS = { at: 0, list: [], loading: null };
+function loadOthers(force) {
+  if (!force && OTHERS.at && Date.now() - OTHERS.at < 10 * 60 * 1000) return Promise.resolve(OTHERS.list);
+  if (OTHERS.loading) return OTHERS.loading;
+  OTHERS.loading = (async () => {
+    const list = [];
+    await Promise.all(S.teams.filter(t => t !== MOVE_FROM_TEAM).map(async t => {
+      try { const snap = await recordsCol.where("team", "==", t).get(); snap.docs.forEach(d => { const x = d.data(); if (!x.deletedAt) list.push({ id: d.id, ...x }); }); } catch (e) {}
+    }));
+    OTHERS.list = list; OTHERS.at = Date.now(); OTHERS.loading = null; return list;
+  })();
+  return OTHERS.loading;
+}
+const normName = (n) => (n || "").replace(/\s+/g, "").toLowerCase();
+function sortCandidates() {
+  if (!sortOn() || !OTHERS.at) return [];
+  const byPlate = new Map(), byName = new Map();
+  const add = (m, k, x) => { if (!m.has(k)) m.set(k, []); m.get(k).push(x); };
+  OTHERS.list.forEach(x => { const p = normPlate(x.plateNumber); if (p) add(byPlate, p, x); const n = normName(x.clientName); if (n.length >= 2) add(byName, n, x); });
+  const out = [];
+  S.records.forEach(r => {
+    if (r.mineConfirmed) return;
+    const p = normPlate(r.plateNumber), hp = p && byPlate.get(p);
+    if (hp) { out.push({ r, m: hp[0], kind: "plate", n: hp.filter(x => x.team === hp[0].team).length }); return; }
+    const hn = byName.get(normName(r.clientName));
+    if (hn) out.push({ r, m: hn[0], kind: "name", n: hn.length });
+  });
+  return out;
+}
+function renderSortHint() {
+  const el = $("sortHint"); if (!el) return;
+  if (!sortOn()) { el.classList.add("hidden"); return; }
+  if (!OTHERS.at) { if (!OTHERS.loading) loadOthers().then(() => renderSortHint()); el.classList.add("hidden"); return; }
+  const n = sortCandidates().length;
+  el.classList.toggle("hidden", !n);
+  if (n) el.innerHTML = `<span>有 <b class="num">${n}</b> 筆可能是夥伴的客戶</span><button type="button" class="btn btn-sm" id="sortGo">去整理</button>`;
+}
+document.addEventListener("click", (e) => { if (e.target.closest("#sortGo")) openSort(); });
+async function openSort() {
+  const L = openLayer("modal", `${head("整理：可能是夥伴的客戶", "比對所有夥伴的客戶群，車牌相同或姓名相同")}<div id="soList" class="so-list"><div class="muted">比對中…</div></div>`);
+  await loadOthers(true);
+  const box = L.el.querySelector("#soList");
+  const draw = () => {
+    const list = sortCandidates();
+    renderSortHint();
+    box.innerHTML = list.length ? list.map(({ r, m, kind }) => {
+      const who = TEAM_LABELS[m.team] || m.team, whoName = who.replace(/的客戶$/, "");
+      const why = kind === "plate" ? `${escHtml(who)}裡也有這台車（起保 ${fmtYMD(dueDate(m)) || "—"}）` : `${escHtml(who)}裡有同名客戶（車牌 ${escHtml(m.plateNumber || "—")}）`;
+      return `<div class="so-row" data-id="${r.id}"><b>${escHtml(r.clientName || "—")} · ${escHtml(r.plateNumber || "")}</b><span class="so-chip ${kind}">${kind === "plate" ? "車牌相同" : "只有姓名相同"}</span>
+        <div>${why}</div><div class="so-acts"><button type="button" class="btn btn-sm" data-so="move">移給${escHtml(whoName)}</button><button type="button" class="btn2 btn-sm" data-so="mine">是我的客戶</button></div></div>`;
+    }).join("") : '<div class="empty">沒有需要整理的資料</div>';
+  };
+  draw();
+  box.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-so]"); if (!b) return;
+    const id = b.closest(".so-row").dataset.id;
+    const c = sortCandidates().find(x => x.r.id === id); if (!c) return draw();
+    const { r, m, kind, n } = c;
+    if (b.dataset.so === "mine") {
+      try { await recordsCol.doc(id).update({ mineConfirmed: true }); r.mineConfirmed = true; toast("已標記為你的客戶，不會再提醒"); } catch (err) { alert("儲存失敗：" + err.message); }
+      return draw();
+    }
+    let toTrash = false;
+    if (kind === "plate") {
+      const pick = await dupBox(r, m, n, m.team); if (!pick) return;
+      toTrash = pick === "trash";
+    } else if (!(await confirmBox("確定移過去？", `把 ${escHtml(r.clientName || r.plateNumber || "這筆")} 移到「${TEAM_LABELS[m.team]}」。<br><span class="muted">只有姓名相同，請確認是同一個人。</span>`, "確定移過去"))) return;
+    b.disabled = true;
+    if (!(await doMove(r, m.team, toTrash, toTrash ? m.id : null))) { b.disabled = false; return; }
+    S.records = S.records.filter(x => x.id !== id);
+    toast(toTrash ? `已移到「${TEAM_LABELS[m.team]}」的垃圾桶（${TRASH_DAYS} 天內可救回）` : `已移到「${TEAM_LABELS[m.team]}」`);
+    draw(); render();
+  });
+}
 // ---------- 起保提醒設定 ----------
 function openRemind({ list, title, sub, onSave }) {
   const sel = new Set(list || DEFAULT_REMIND);

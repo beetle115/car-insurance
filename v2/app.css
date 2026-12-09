@@ -389,3 +389,16 @@ table.tbl td { padding: 9px 10px; border-top: 1px solid rgba(255,255,255,0.06); 
 .cov-view b { color: #a5b4fc; font-weight: 700; margin-left: 4px; }
 .cov-view .muted { text-align: right; }
 .ai-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 6px; background: rgba(129,140,248,.18); color: #a5b4fc; font-size: 11px; font-weight: 700; vertical-align: middle; }
+
+/* 整理：可能是夥伴的客戶 */
+.sort-hint { display: flex; align-items: center; gap: 10px; margin: 12px 16px 0; background: rgba(251,146,60,.12); border: 1px solid rgba(251,146,60,.4); color: #fed7aa; border-radius: 12px; padding: 8px 8px 8px 12px; font-size: 14px; }
+.sort-hint .btn { margin-left: auto; }
+@media (max-width: 760px) { .sort-hint { margin: 0 0 8px; } }
+.so-list { display: flex; flex-direction: column; gap: 8px; }
+.so-row { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 13px; color: var(--soft); line-height: 1.6; }
+.so-row b { color: var(--text); font-size: 14px; }
+.so-chip { display: inline-block; font-size: 11px; font-weight: 800; border-radius: 999px; padding: 1px 8px; margin-left: 6px; }
+.so-chip.plate { background: rgba(248,113,113,.18); color: #fecaca; }
+.so-chip.name { background: rgba(148,163,184,.18); color: #cbd5e1; }
+.so-acts { display: flex; gap: 8px; margin-top: 8px; }
+.so-acts button { flex: 1; }
