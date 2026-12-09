@@ -175,6 +175,7 @@ function recRow(r, today) {
       <button type="button" data-act="photos">${ICON.cam}照片${ph ? ` <span class="c">${ph}</span>` : ""}</button>
       ${paid ? `<button type="button" class="a-paid" data-act="renew" aria-pressed="true">${ICON.chk}已繳費</button>` : `<button type="button" data-act="renew" aria-pressed="false">繳費</button>`}
       <button type="button" data-act="coverage">${ICON.doc}內容${cov ? ` <span class="c">${cov}</span>` : ""}</button>
+      <button type="button" class="a-x" data-act="profile">資料卡</button><button type="button" class="a-x" data-act="edit">編輯</button><button type="button" class="a-x" data-act="log">紀錄</button>${canMove() ? '<button type="button" class="a-x" data-act="move">移到誰的客戶</button>' : ""}<button type="button" class="a-x a-del" data-act="delete">刪除</button>
       <button type="button" class="a-more" data-act="more" aria-label="更多：資料卡、編輯、紀錄、刪除"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>
     </div></article>`;
 }
@@ -248,6 +249,10 @@ $("list").addEventListener("click", (e) => {
   else if (act === "renew") openRenew(id);
   else if (act === "photos" || act === "coverage") openDrawer(id, act);
   else if (act === "more") openMoreMenu(e.target.closest("[data-act]"), id);
+  else if (act === "edit") editRecord(id);
+  else if (act === "delete") deleteRecord(id);
+  else if (act === "move") openMove(id);
+  else if (act === "profile" || act === "log") openDrawer(id, act);
   else openDrawer(id);
 });
 document.querySelectorAll(".tile[data-filter]").forEach(t => t.addEventListener("click", () => { S.tile = S.tile === t.dataset.filter ? "" : t.dataset.filter; S.view = "urgency"; render(); }));
