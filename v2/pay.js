@@ -158,8 +158,8 @@ function payNoticeLines(info, lang) {
   const out = [];
   if (lang === "vi") return "";  // 越南文內文維持原樣（甲霖指定），圖片照常附上
   {
-    if (info.ok) out.push(`🏪 超商繳費：附上繳費條碼，到 7-11／全家／萊爾富／OK 出示即可${info.amount ? `（NT$${info.amount.toLocaleString()}` : ""}${info.deadline ? `，期限 ${fmtMD(info.deadline)}` : ""}${info.amount ? "）" : ""}`);
-    if (info.short || info.url) out.push(`💳 線上繳費（LINE Pay／信用卡）：${info.short || info.url}`);
+    if (info.ok) out.push(`🏪 超商繳費：條碼見附圖${info.deadline ? `（${fmtMD(info.deadline)} 前）` : ""}`);
+    if (info.short || info.url) out.push(`💳 線上繳費：${info.short || info.url}`);
   }
   return out.length ? "\n" + out.join("\n") : "";
 }
