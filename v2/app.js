@@ -15,8 +15,6 @@ function toast(msg, actLabel, onAct) {
   setTimeout(() => t.remove(), actLabel ? 6000 : 2600);
 }
 function byId(id) { return S.records.find(r => r.id === id); }
-function photosOf(r) { return Array.isArray(r.photos) ? r.photos : (r.photo ? [r.photo] : []); }
-const BELL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>';
 
 // ---------- 疊層（抽屜、彈窗） ----------
 const layers = [];
@@ -67,15 +65,25 @@ auth.onAuthStateChanged(async (u) => {
   S.isOwner = u.email === OWNER_EMAIL;
   loadSharedKey();
   loadPrefs();
+  // 先用這台裝置記住的客戶群直接開始讀資料，權限檢查在背景跑完再更正
+  let saved = null, known = null;
+  try { saved = localStorage.getItem("CAR_TEAM"); known = JSON.parse(localStorage.getItem("CAR_TEAMS_" + u.uid) || "null"); } catch (e) {}
+  const fast = Array.isArray(known) && known.includes(saved);
+  if (fast) { setTeams(known); switchTeam(saved); }
   const teams = await detectTeams();
-  if (!teams.length) { $("loginMsg").textContent = `此帳號（${u.email}）沒有使用權限，請聯絡管理者開通。`; auth.signOut(); return; }
+  if (S.user !== u) return;
+  if (!teams.length) { stopSync(); S.records = []; render(); $("loginMsg").textContent = `此帳號（${u.email}）沒有使用權限，請聯絡管理者開通。`; auth.signOut(); return; }
+  try { localStorage.setItem("CAR_TEAMS_" + u.uid, JSON.stringify(teams)); } catch (e) {}
+  setTeams(teams);
+  if (!fast || !teams.includes(S.team)) switchTeam(teams.includes(saved) ? saved : teams[0]);
+});
+function setTeams(teams) {
   S.teams = teams;
-  let saved = null; try { saved = localStorage.getItem("CAR_TEAM"); } catch (e) {}
   const sel = $("teamSelect");
   sel.innerHTML = teams.map(t => `<option value="${t}">${TEAM_LABELS[t]}</option>`).join("");
   sel.classList.toggle("hidden", teams.length < 2);
-  switchTeam(teams.includes(saved) ? saved : teams[0]);
-});
+  if (teams.includes(S.team)) sel.value = S.team;
+}
 async function detectTeams() {
   const ok = [];
   await Promise.all(Object.keys(TEAM_LABELS).map(async t => { try { await recordsCol.where("team", "==", t).limit(1).get(); ok.push(t); } catch (e) {} }));
@@ -158,7 +166,7 @@ function recRow(r, today) {
   const cs = compState(r);
   const warn = !cs.has ? '<span class="warn">未含強</span>' : !cs.aligned ? '<span class="warn">強未切齊</span>' : "";
   const notified = notifiedThisTerm(r) ? `<span class="nt">已通知</span>` : "";
-  const ph = photosOf(r).length, cov = r.coverageCount || coverageCount(r.coverage);
+  const ph = photoCountOf(r), cov = r.coverageCount || coverageCount(r.coverage);
   return `<article class="rec" data-id="${r.id}" style="--u:${u}">
     <div class="r1"><span class="name">${escHtml(r.clientName || "（無姓名）")}</span>${r.plateNumber ? `<span class="plate">${escHtml(r.plateNumber)}</span>` : ""}${warn}<span class="status">${status}</span></div>
     <div class="r2"><span>${isCar(r) ? "汽車" : "機車"}</span><span>${escHtml(r.company || "-")}</span><span>起保 <span class="d">${fmtYMD(due) || "—"}</span></span>${notified}</div>
@@ -190,7 +198,6 @@ function paidBtn(r, attr) {
   return isPaid(r) ? `<button type="button" class="btn btn-sm btn-green" ${attr}="renew" aria-pressed="true">✓ 已繳費</button>`
     : `<button type="button" class="btn2 btn-sm btn-unpaid" ${attr}="renew" aria-pressed="false">已繳費</button>`;
 }
-function isoOf(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
 function renderList() {
   const box = $("list");
   if (!S.user) { box.innerHTML = '<div class="empty">請先登入</div>'; return; }
@@ -338,23 +345,30 @@ $("entryForm").addEventListener("submit", async (e) => {
   $("formSaveBtn").disabled = true;
   try {
     if (FORM.mode === "edit") {
-      data.photos = FORM.photos;
+      let note = "";
+      if (FORM.photosChanged) {
+        const cur = byId(FORM.editId);
+        const list = FORM.photosReady ? FORM.photos : (await loadPhotos(cur || { id: FORM.editId })).concat(FORM.photos);
+        const sp = await savePhotos(FORM.editId, (cur && cur.team) || S.team, list);
+        Object.assign(data, sp.fields);
+        if (sp.dropped) note = "（照片較多，已移除最舊的）";
+      }
       await recordsCol.doc(FORM.editId).update(data);
-      toast("已更新");
+      toast("已更新" + note);
     } else if (FORM.mode === "ai") {
       const it = FORM.item;
       const existId = FORM.aiMode === "old" && FORM.matched ? FORM.matched.id : null;
       if (FORM.coverage && coverageCount(FORM.coverage)) { data.coverage = FORM.coverage; data.coverageCount = coverageCount(FORM.coverage); }
       let note = "";
+      const ref = existId ? recordsCol.doc(existId) : recordsCol.doc();
       if (it && it.stored) {
         const old = existId ? byId(existId) : null;
-        const merged = (old ? photosOf(old) : []).concat([it.stored]);
-        while (merged.length > 1 && JSON.stringify({ ...(old || {}), ...data, photos: merged }).length > 900000) merged.shift();
-        data.photos = merged;
-        note = "，保單照片已保存";
+        const sp = await savePhotos(ref.id, (old && old.team) || S.team, (old ? await loadPhotos(old) : []).concat([it.stored]));
+        if (existId) Object.assign(data, sp.fields); else data.photoCount = sp.fields.photoCount;
+        note = sp.dropped ? "（照片較多，已移除最舊的照片）" : "，保單照片已保存";
       }
-      if (existId) { await recordsCol.doc(existId).update({ ...data, renewedAt: FV.serverTimestamp() }); toast("已更新舊客戶" + note); }
-      else { await recordsCol.add({ ...data, team: S.team, createdAt: FV.serverTimestamp() }); toast("已建立新客戶" + note); }
+      if (existId) { await ref.update({ ...data, renewedAt: FV.serverTimestamp() }); toast("已更新舊客戶" + note); }
+      else { await ref.set({ ...data, team: S.team, createdAt: FV.serverTimestamp() }); toast("已建立新客戶" + note); }
       logAi(it, v);
       it.status = "saved";
       $("formSaveBtn").disabled = false;
@@ -382,12 +396,16 @@ function editRecord(id) {
   const r = byId(id); if (!r) return;
   closeAll();
   resetForm();
-  FORM.mode = "edit"; FORM.editId = id; FORM.photos = [...photosOf(r)];
+  FORM.mode = "edit"; FORM.editId = id; FORM.photos = []; FORM.photosChanged = false;
   setField("clientName", r.clientName); setField("plateNumber", r.plateNumber); setField("company", r.company);
   setField("startDate", r.startDate || r.expiryDate); setField("fee", recordFee(r) || ""); $("fType").value = isCar(r) ? "汽車 🚗" : "機車 🛵";
   setComp(compState(r)); $("fNote").value = r.note || r.coverageDetails || "";
   $("formTitle").textContent = `編輯：${r.clientName || ""}`; $("formCancelBtn").textContent = "取消"; $("formSaveBtn").textContent = "更新儲存";
-  $("fPhotosWrap").classList.remove("hidden"); renderFormPhotos();
+  $("fPhotosWrap").classList.remove("hidden");
+  if (photoCountOf(r)) $("fPhotos").innerHTML = '<span class="muted" style="font-size:12px">照片載入中…</span>'; else renderFormPhotos();
+  FORM.photosReady = !photoCountOf(r);
+  loadPhotos(r).then(l => { if (FORM.editId !== id) return; FORM.photos = l.concat(FORM.photos); FORM.photosReady = true; renderFormPhotos(); })
+    .catch(() => { if (FORM.editId === id) $("fPhotos").innerHTML = '<span class="muted" style="font-size:12px">照片載入失敗，這次編輯不會動到照片</span>'; });
   if (isMobile()) showBuildSheet(true); else window.scrollTo({ top: 0, behavior: "smooth" });
 }
 function renderFormPhotos() {
@@ -395,9 +413,9 @@ function renderFormPhotos() {
     `<button type="button" class="add-thumb" id="fAddPhoto">＋ 新增</button>`;
 }
 $("fPhotos").addEventListener("click", (e) => {
-  const d = e.target.closest("[data-del]"); if (d) { FORM.photos.splice(Number(d.dataset.del), 1); renderFormPhotos(); return; }
+  const d = e.target.closest("[data-del]"); if (d) { FORM.photos.splice(Number(d.dataset.del), 1); FORM.photosChanged = true; renderFormPhotos(); return; }
   const img = e.target.closest("img[data-i]"); if (img) { openLightbox(FORM.photos, Number(img.dataset.i)); return; }
-  if (e.target.closest("#fAddPhoto")) pickPhotos((list) => { FORM.photos.push(...list); renderFormPhotos(); });
+  if (e.target.closest("#fAddPhoto")) pickPhotos((list) => { FORM.photos.push(...list); FORM.photosChanged = true; renderFormPhotos(); });
 });
 let photoCb = null;
 function pickPhotos(cb) { photoCb = cb; $("photoInput").value = ""; $("photoInput").click(); }
@@ -456,7 +474,7 @@ async function readItem(it) {
     it.thumb = drawJpeg(img, 240, 0.6);
     renderQueue();
     const key = apiKey();
-    const covP = geminiCall(key, COVERAGE_PROMPT, it.stored, 700).then(c => { it.coverage = normalizeCoverage(c); if (FORM.item === it) { FORM.coverage = it.coverage; renderCoverage(); } }).catch(() => { it.coverage = {}; });
+    geminiCall(key, COVERAGE_PROMPT, it.stored, 700).then(c => { it.coverage = normalizeCoverage(c); if (FORM.item === it) { FORM.coverage = it.coverage; renderCoverage(); } }).catch(() => { it.coverage = {}; });
     const parsed = await geminiCall(key, POLICY_PROMPT, it.stored, 500, (txt) => { if (FORM.item === it) fillPartial(partialFields(txt)); });
     it.ms = Math.round(performance.now() - t0);
     it.parsed = parsed; it.warn = checkPolicy(parsed); it.status = "done";
@@ -701,10 +719,17 @@ function tabCoverage(body, r) {
 
 // 照片
 function tabPhotos(body, r) {
-  let list = [...photosOf(r)];
+  let list = [];
+  if (photoCountOf(r)) {
+    body.innerHTML = '<div class="muted" style="padding:20px 0">照片載入中…</div>';
+    body.onclick = null;
+    loadPhotos(r).then(l => { if (!DR || DR.id !== r.id || DR.tab !== "photos") return; list = l; ready(); })
+      .catch(err => { body.innerHTML = `<div class="muted" style="padding:20px 0">照片載入失敗：${escHtml(err.message || "")}</div>`; });
+  } else ready();
+  function ready() {
   const draw = () => {
     body.innerHTML = `<div class="row" style="justify-content:space-between;align-items:center"><div class="sec">保單照片（點開放大）</div>${list.length ? `<button type="button" class="btn btn-sm" id="phDownload">下載全部（${list.length} 張）</button>` : ""}</div><div class="photos">${list.map((p, i) => `<div class="thumb" style="width:110px;height:140px"><img src="${p}" data-i="${i}" alt="保單照片 ${i + 1}"><button type="button" class="del" data-del="${i}" aria-label="刪除">×</button></div>`).join("")}<button type="button" class="add-thumb" style="width:110px;height:140px" id="phAdd">＋ 新增</button></div>
-      <div class="muted" style="font-size:12px">一筆資料最多約 1MB，照片太多時存檔會自動移除最舊的。</div>
+      <div class="muted" style="font-size:12px">每位客戶的照片最多約 1MB，照片太多時存檔會自動移除最舊的。</div>
       <div class="modal-acts"><button type="button" class="btn" id="phSave">儲存照片</button></div>`;
   };
   draw();
@@ -715,10 +740,14 @@ function tabPhotos(body, r) {
     if (e.target.closest("#phAdd")) pickPhotos((l) => { list.push(...l); draw(); });
     if (e.target.closest("#phSave")) {
       const cur = byId(r.id) || r;
-      while (list.length > 1 && JSON.stringify({ ...cur, photos: list }).length > 900000) list.shift();
-      try { await recordsCol.doc(r.id).update({ photos: list }); toast("照片已儲存"); draw(); } catch (err) { alert("儲存失敗：" + err.message); }
+      try {
+        const sp = await savePhotos(r.id, cur.team || S.team, list);
+        await recordsCol.doc(r.id).update(sp.fields);
+        list = fitPhotos(list); toast("照片已儲存"); draw();
+      } catch (err) { alert("儲存失敗：" + err.message); }
     }
   };
+  }
 }
 // 下載全部照片：手機用分享表單（可選「儲存 N 張影像」存進相簿），電腦直接下載檔案
 async function downloadPhotos(list, base) {
@@ -777,9 +806,11 @@ async function openRenew(id) {
       await recordsCol.doc(id).update({ startDate: next, expiryDate: next, paidFor: due, paidAt: FV.serverTimestamp(), fee, premium: fee, note: L.el.querySelector("#rnNote").value.trim() });
       closeLayer(L); toast(`已繳費，起保日改為 ${fmtYMD(next)}`);
       if (withPhoto) pickPhotos(async (list) => {
-        const cur = byId(id); const merged = photosOf(cur).concat(list);
-        while (merged.length > 1 && JSON.stringify({ ...cur, photos: merged }).length > 900000) merged.shift();
-        try { await recordsCol.doc(id).update({ photos: merged }); toast("新保單照片已保存"); } catch (e) { alert("照片儲存失敗：" + e.message); }
+        try {
+          const cur = byId(id);
+          const sp = await savePhotos(id, cur.team || S.team, (await loadPhotos(cur)).concat(list));
+          await recordsCol.doc(id).update(sp.fields); toast("新保單照片已保存");
+        } catch (e) { alert("照片儲存失敗：" + e.message); }
       });
     } catch (e) { alert("更新失敗：" + e.message); }
   });
@@ -827,7 +858,7 @@ async function restoreRecord(id) {
 function trashAgeDays(r) { const t = r.deletedAt && r.deletedAt.toDate ? r.deletedAt.toDate() : null; return t ? Math.floor((Date.now() - t) / 86400000) : 0; }
 async function openTrash() {
   const old = (S.trash || []).filter(r => trashAgeDays(r) >= TRASH_DAYS);
-  for (const r of old) { try { await recordsCol.doc(r.id).delete(); } catch (e) {} }
+  for (const r of old) { try { await recordsCol.doc(r.id).delete(); await deletePhotos(r.id); } catch (e) {} }
   const L = openLayer("modal", `${head("垃圾桶", `${TEAM_LABELS[S.team]} · 刪除的資料保留 ${TRASH_DAYS} 天`)}<div id="trList"></div>`);
   const draw = () => {
     const list = (S.trash || []).filter(r => trashAgeDays(r) < TRASH_DAYS).sort((a, b) => trashAgeDays(a) - trashAgeDays(b));
@@ -840,7 +871,7 @@ async function openTrash() {
     const b = e.target.closest("[data-tr]"); if (!b) return;
     const id = b.closest("[data-id]").dataset.id;
     if (b.dataset.tr === "restore") await restoreRecord(id);
-    else if (await confirmBox("永久刪除", "永久刪除後就救不回來了。", "永久刪除", true)) { try { await recordsCol.doc(id).delete(); toast("已永久刪除"); } catch (err) { alert("刪除失敗：" + err.message); } }
+    else if (await confirmBox("永久刪除", "永久刪除後就救不回來了。", "永久刪除", true)) { try { await recordsCol.doc(id).delete(); await deletePhotos(id); toast("已永久刪除"); } catch (err) { alert("刪除失敗：" + err.message); } }
     setTimeout(draw, 400);
   });
 }
@@ -869,6 +900,7 @@ function openMove(id) {
         for (const d of photos.docs) await d.ref.update({ team: to });
       }
     } catch (err) { /* 資料卡搬移失敗不影響主資料 */ }
+    try { if (r.photoCount && !inlinePhotos(r)) await photosCol.doc(id).update({ team: to }); } catch (err) { /* 照片搬移失敗不影響主資料 */ }
     closeAll("drawer"); closeLayer(L); toast(`已移到「${TEAM_LABELS[to]}」`);
   });
 }
@@ -976,7 +1008,7 @@ async function openSettings(focus) {
       <div class="set-row"><span>推估收入比例</span><span class="row"><input class="inp" type="number" id="stRate" value="${S.rate}" style="width:80px;text-align:center">%</span></div>
       <div class="set-row"><span>AI 金鑰${S.sharedKey ? "（大家共用）" : ""}</span><button type="button" class="btn2 btn-sm" id="stKey">${apiKey() ? "更換金鑰" : "設定金鑰"}</button></div>
       <div class="set-row"><span>資料</span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stImport">匯入</button><button type="button" class="btn2 btn-sm" id="stExport">匯出 CSV</button><button type="button" class="btn2 btn-sm" id="stTrash">垃圾桶${(S.trash || []).length ? `（${S.trash.length}）` : ""}</button><button type="button" class="btn2 btn-sm btn-ghost-red" id="stClear">清除全部</button></span></div>
-      ${S.isOwner ? `<div class="set-row"><span>老闆專用<div class="muted" style="font-size:12px">只有你看得到</div></span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stStats">新舊版使用統計</button></span></div>` : ""}
+      ${S.isOwner ? `<div class="set-row"><span>老闆專用<div class="muted" style="font-size:12px">只有你看得到</div></span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stStats">新舊版使用統計</button><button type="button" class="btn2 btn-sm" id="stMigrate">照片搬家（先備份）</button></span></div>` : ""}
     </div>`);
   const q = (id) => L.el.querySelector("#" + id);
   q("stLogout").addEventListener("click", async () => { if (await confirmBox("登出", "確定要登出嗎？", "登出")) { closeLayer(L); auth.signOut(); } });
@@ -1023,6 +1055,7 @@ async function openSettings(focus) {
     toast("已移到垃圾桶");
   });
   if (q("stStats")) q("stStats").addEventListener("click", () => openStats());
+  if (q("stMigrate")) q("stMigrate").addEventListener("click", () => { closeLayer(L); openMigrate(); });
   if (focus === "push") q("stPushRow").scrollIntoView({ block: "center" });
 }
 
@@ -1106,6 +1139,39 @@ function openSwitchBack() {
 }
 
 // ---------- 新舊版使用統計（老闆） ----------
+// ---------- 老闆專用：照片搬家（一次性）----------
+// 1) 把所有客戶群的完整資料（含照片）下載成 JSON 存在這台電腦 2) 後台逐筆備份並把照片搬到 recordPhotos
+async function openMigrate() {
+  const L = openLayer("modal", `${head("照片搬家", "照片搬到另外的位置，打開系統時就不用下載全部照片")}
+    <div style="font-size:13px;color:#cbd5e1;line-height:1.7" id="mgLog">會先把所有客戶群的完整資料下載成備份檔存到這台電腦，再一筆一筆搬（每筆搬之前資料庫裡也會再備份一份）。搬的過程中大家照常使用不受影響。</div>
+    <div class="modal-acts"><button type="button" class="btn2" data-close>取消</button><button type="button" class="btn" id="mgGo">開始</button></div>`);
+  const log = L.el.querySelector("#mgLog"), go = L.el.querySelector("#mgGo");
+  go.addEventListener("click", async () => {
+    go.disabled = true;
+    try {
+      log.textContent = "下載備份中…";
+      const all = [];
+      for (const t of S.teams) { const snap = await recordsCol.where("team", "==", t).get(); snap.docs.forEach(d => all.push({ id: d.id, ...d.data() })); }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ at: new Date().toISOString(), teams: S.teams, records: all })], { type: "application/json" }));
+      a.download = `車險完整備份_${todayIso()}.json`; a.click();
+      log.textContent = `備份檔已下載（${all.length} 筆）。開始搬照片…`;
+      let after = null, moved = 0, photos = 0, checked = 0; const errors = [];
+      for (;;) {
+        const token = await S.user.getIdToken();
+        const r = await fetch("/api/photos-migrate", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ after }) }).then(x => x.json());
+        if (r.error) throw new Error(r.error);
+        checked += r.checked; moved += r.moved; photos += r.photos; errors.push(...r.errors);
+        log.textContent = `已檢查 ${checked} 筆，搬好 ${moved} 筆（${photos} 張照片）${errors.length ? `，${errors.length} 筆沒搬（資料沒動）` : ""}…`;
+        if (r.done) break;
+        after = r.next;
+      }
+      log.innerHTML = `完成：檢查 ${checked} 筆，搬好 ${moved} 筆、${photos} 張照片。${errors.length ? `<br>${errors.length} 筆沒搬，原資料沒動，可以再按一次重試：<br>${errors.map(e => escHtml(e.id + "：" + e.error)).join("<br>")}` : ""}`;
+      go.textContent = "再跑一次"; go.disabled = false;
+    } catch (e) { log.textContent = "中斷：" + e.message + "（已搬的不受影響，可以再按一次繼續）"; go.disabled = false; }
+  });
+}
+
 async function openStats(days) {
   days = days || 30;
   const L = openLayer("wide", `${head("新舊版使用統計", "只有老闆看得到")}<div id="stBody" class="muted">讀取中…</div>`);

@@ -50,8 +50,13 @@ alert("已繳費失敗: " + err.message);
 function openEditModalById(id) {
 const record = allRecords.find(r => r.id === id);
 if (!record) return;
-editTempPhotos = Array.isArray(record.photos) ? [...record.photos] : (record.photo ? [record.photo] : []);
+editTempPhotos = []; editPhotosChanged = false; editPhotosReady = !photoCountOf(record);
 renderEditPhotos();
+if (!editPhotosReady) {
+document.getElementById("editPhotoGallery").innerHTML = "<span style='font-size:12px;color:#64748b;padding:6px 0;'>照片載入中…</span>";
+loadPhotos(record).then(l => { if (document.getElementById("editDocId").value !== id) return; editTempPhotos = l.concat(editTempPhotos); editPhotosReady = true; renderEditPhotos(); })
+.catch(() => { document.getElementById("editPhotoGallery").innerHTML = "<span style='font-size:12px;color:#64748b;padding:6px 0;'>照片載入失敗，這次編輯不會動到照片</span>"; });
+}
 document.getElementById("editDocId").value = record.id;
 document.getElementById("editClientName").value = record.clientName || "";
 document.getElementById("editPlateNumber").value = record.plateNumber || "";
@@ -82,10 +87,15 @@ expiryDate: sDate,
 fee: feeVal,
 premium: feeVal,
 ...readComp("edit"),
-note: document.getElementById("editNote").value.trim(),
-photos: editTempPhotos
+note: document.getElementById("editNote").value.trim()
 };
 try {
+if (editPhotosChanged) {
+const cur = allRecords.find(r => r.id === id);
+// 照片還沒載入完就新增：把新的接在原有照片後面，不會蓋掉
+const list = editPhotosReady ? editTempPhotos : (await loadPhotos(cur || { id })).concat(editTempPhotos);
+Object.assign(updatedData, (await savePhotos(id, (cur && cur.team) || currentTeam, list)).fields);
+}
 await recordsCol.doc(id).update(updatedData);
 closeEditModal();
 showToast("資料與保單照片已成功更新！");
@@ -204,8 +214,7 @@ openProfileModal(id);
 openCoverageModal(id);
 } else if (action === "view-photo") {
 const r = allRecords.find(item => item.id === id);
-const list = r ? (Array.isArray(r.photos) ? r.photos : (r.photo ? [r.photo] : [])) : [];
-if (list.length > 0) openLightboxWithList(list, 0);
+if (r) loadPhotos(r).then(list => { if (list.length > 0) openLightboxWithList(list, 0); }).catch(err => showToast("照片載入失敗：" + (err.message || "")));
 }
 });
 let stopRecordsSync = null;
@@ -303,9 +312,9 @@ const feeStr = feeNum > 0 ? `NT$ ${feeNum.toLocaleString()}` : '-';
 const isCar = (r.vehicleType || "").includes("汽");
 const tagClass = isCar ? "tag-car" : "tag-moto";
 const dateStr = r.startDate || r.expiryDate || "-";
-const photoList = Array.isArray(r.photos) ? r.photos : (r.photo ? [r.photo] : []);
-const photoBadge = photoList.length > 0
-? `<button type="button" class="badge-photo" data-action="view-photo" data-id="${r.id}">📷 ${photoList.length}張</button>`
+const photoN = photoCountOf(r);
+const photoBadge = photoN > 0
+? `<button type="button" class="badge-photo" data-action="view-photo" data-id="${r.id}">📷 ${photoN}張</button>`
 : `<span style="color:#64748b;font-size:12px;">-</span>`;
 return `
 <tr>

@@ -9,10 +9,13 @@ const firebaseConfig = {
 };
 firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
+// 手機本機快取：第二次打開先顯示上次的資料，再背景同步差異
+db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
 const auth = firebase.auth();
 const FV = firebase.firestore.FieldValue;
 const recordsCol = db.collection("car_insurances");
 const profilesCol = db.collection("profiles");
+const photosCol = db.collection("recordPhotos");   // 保單照片另外存，點「照片」才下載
 
 const OWNER_EMAIL = "beetle115.chen@gmail.com";
 const TEAM_LABELS = { beetle: "甲霖的客戶", hoang: "阮氏秋恒的客戶", jimmy: "俊諺的客戶", p0911: "東東的客戶", angel: "湘的客戶", yiqi: "翊淇的客戶", diao: "刁哥的客戶", kairou: "凱柔的客戶" };
@@ -39,7 +42,6 @@ function addYearsIso(iso, n) {
   const dd = (m === 2 && d === 29) ? 28 : d;
   return `${y + n}-${pad2(m)}-${pad2(dd)}`;
 }
-function addDaysIso(iso, n) { const d = isoToDate(iso); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
 function daysBetween(fromIso, toIso) { return Math.round((isoToDate(toIso) - isoToDate(fromIso)) / 86400000); }
 function fmtMD(iso) { if (!iso) return ""; const [, m, d] = iso.split("-"); return `${parseInt(m, 10)}/${parseInt(d, 10)}`; }
 function fmtYMD(iso) { return iso ? iso.replace(/-/g, "/") : ""; }
@@ -56,6 +58,32 @@ function cleanDate(dStr) {
   if (m) return `${parseInt(m[1], 10) + 1911}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
   return "";
 }
+
+// ---------- 保單照片 ----------
+// 照片存在 recordPhotos/{客戶資料 id}：{ team, photos: [dataURL], updatedAt }；客戶資料只記 photoCount。
+// 舊資料的照片還在客戶資料的 photos / photo 欄位裡，讀取時兩種都認得。
+const PHOTO_DOC_MAX = 900000;
+function inlinePhotos(r) { return r && Array.isArray(r.photos) ? r.photos : (r && r.photo ? [r.photo] : null); }
+function photoCountOf(r) { const l = inlinePhotos(r); return l ? l.length : (Number(r && r.photoCount) || 0); }
+async function loadPhotos(r) {
+  const l = inlinePhotos(r); if (l) return [...l];
+  if (!r || !r.photoCount) return [];
+  const d = await photosCol.doc(r.id).get();
+  return d.exists && Array.isArray(d.data().photos) ? d.data().photos : [];
+}
+function fitPhotos(list) {
+  const out = [...list];
+  while (out.length > 1 && JSON.stringify(out).length > PHOTO_DOC_MAX) out.shift();
+  return out;
+}
+// 先寫照片，再回傳要一起寫進客戶資料的欄位（photoCount，並清掉舊的內嵌照片）
+async function savePhotos(id, team, list) {
+  const fit = fitPhotos(list || []);
+  if (fit.length) await photosCol.doc(id).set({ team, photos: fit, updatedAt: FV.serverTimestamp() });
+  else { try { await photosCol.doc(id).delete(); } catch (e) {} }
+  return { fields: { photoCount: fit.length, photos: FV.delete(), photo: FV.delete() }, dropped: (list || []).length - fit.length };
+}
+async function deletePhotos(id) { try { await photosCol.doc(id).delete(); } catch (e) {} }
 
 // 倒數以「起保日」為準：先登記續保通知單，客戶繳費後保期才正式啟動
 function dueDate(r) { return r.startDate || r.expiryDate || ""; }
@@ -92,12 +120,6 @@ function remindOf() { return GLOBAL_REMIND; }
 function remindLabel(list) {
   const s = [...list].sort((a, b) => b - a).map(n => n === 0 ? "當天" : n % 30 === 0 ? `前 ${n / 30} 個月` : n % 7 === 0 ? `前 ${n / 7} 週` : `前 ${n} 天`);
   return s.join("、");
-}
-// 今天之前（含今天）已經觸發過的提醒
-function triggeredToday(r, today) {
-  const n = daysLeft(r, today);
-  if (n === null) return false;
-  return remindOf(r).includes(n);
 }
 function isAlerting(r, today) {
   if (isPaid(r)) return false;
