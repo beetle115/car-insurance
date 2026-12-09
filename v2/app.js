@@ -1375,7 +1375,7 @@ async function openStats(days) {
       ${rows.length ? rows.map(p => `<tr><td style="font-weight:700">${escHtml(p.name)}</td><td>${p.ui ? `<span class="chip ${p.ui === "new" ? "chip-blue" : "chip-gray"}">${p.ui === "new" ? "新版" : "舊版"}</span>` : '<span class="muted">還沒選</span>'}</td><td>${p.newN}</td><td>${p.oldN}</td><td>${p.ai ? `${p.ai} 張 · ${(p.ms / p.ai / 1000).toFixed(1)} 秒` : "—"}</td><td class="muted">${escHtml(p.reasons.join("；") || "—")}</td></tr>`).join("") : '<tr><td colspan="6" class="muted">還沒有紀錄</td></tr>'}
       </tbody></table></div>
       <div class="set-row"><span>讓夥伴在舊版看到「試用新版」<div class="muted" style="font-size:12px">關著的時候只有你看得到</div></span><label class="tog"><input type="checkbox" id="stTrial" ${cfg.trial ? "checked" : ""}><span class="track"></span></label></div>
-      <div class="set-row"><span>全部切到新版<div class="muted" style="font-size:12px">還沒選過的人登入會直接進新版；選了舊版的人不受影響，之後可再決定</div></span><label class="tog"><input type="checkbox" id="stDefault" ${cfg.default === "new" ? "checked" : ""}><span class="track"></span></label></div>`;
+      <div class="set-row"><span>預設用新版<div class="muted" style="font-size:12px">還沒選過的人登入會直接進新版；自己選了舊版的人照舊</div></span><label class="tog"><input type="checkbox" id="stDefault" ${cfg.default !== "old" ? "checked" : ""}><span class="track"></span></label></div>`;
     body.querySelector("#stDays").addEventListener("click", (e) => { const b = e.target.closest("[data-d]"); if (b) { closeLayer(L); openStats(Number(b.dataset.d)); } });
     const saveCfg = async (patch) => { try { await db.doc("config/ui").set(patch, { merge: true }); toast("已更新"); } catch (e) { alert("儲存失敗：" + e.message); } };
     body.querySelector("#stTrial").addEventListener("change", (e) => saveCfg({ trial: e.target.checked }));
