@@ -370,3 +370,15 @@ table.tbl td { padding: 9px 10px; border-top: 1px solid rgba(255,255,255,0.06); 
 .nt-big:disabled { opacity: .6; }
 .nt-hint { font-size: 12px; line-height: 1.5; }
 .nt-sub { display: flex; gap: 8px; } .nt-sub .btn2 { flex: 1; }
+
+/* 移客戶：重複比對 */
+.dup-warn { background: rgba(251,146,60,.12); border: 1px solid rgba(251,146,60,.4); color: #fed7aa; border-radius: 12px; padding: 10px 12px; font-size: 14px; line-height: 1.6; }
+.dup-cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.dup-cmp > div { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.7; color: var(--soft); min-width: 0; overflow-wrap: anywhere; }
+.dup-cmp b { display: block; color: var(--text); font-size: 14px; }
+.dup-cmp .tag { font-size: 11px; font-weight: 800; color: var(--muted); letter-spacing: .05em; }
+.dup-opt { display: flex; flex-direction: column; gap: 8px; }
+.dup-opt button { height: auto; min-height: 44px; padding: 10px 14px; text-align: left; line-height: 1.5; }
+.dup-opt small { display: block; font-weight: 500; color: var(--muted); font-size: 12px; }
+.dup-opt .btn small { color: #c7d2fe; }
+.dup-opt .dup-cancel { border: none; color: var(--muted); }
