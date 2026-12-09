@@ -92,31 +92,18 @@ showToast("資料讀取失敗：" + (err && err.message || "請重新整理"));
 };
 }
 
-// 舊資料沒有 team 欄位的，一律歸到甲霖（只有能讀整個資料庫的帳號會執行）
-async function migrateUntagged() {
-try {
-const snap = await recordsCol.get();
-const todo = snap.docs.filter(d => !d.data().team);
-for (let i = 0; i < todo.length; i += 400) {
-const batch = db.batch();
-todo.slice(i, i + 400).forEach(d => batch.update(d.ref, { team: "beetle" }));
-await batch.commit();
-}
-if (todo.length) showToast(`已整理 ${todo.length} 筆舊資料`);
-} catch (e) { /* 沒有整庫讀取權限就略過 */ }
-}
-
 async function detectTeams() {
 const ok = [];
-for (const t of TEAM_IDS) {
+await Promise.all(TEAM_IDS.map(async t => {
 try { await recordsCol.where("team", "==", t).limit(1).get(); ok.push(t); }
 catch (e) { /* 無權限 */ }
-}
-return ok;
+}));
+return TEAM_IDS.filter(t => ok.includes(t));
 }
 
 function switchTeam(t) {
 currentTeam = t;
+teamSelect.value = t;
 try { localStorage.setItem("CAR_TEAM", t); } catch (e) {}
 stopRecordsSyncNow();
 renderList();
@@ -124,22 +111,31 @@ updateKpis();
 startRecordsSync(onSyncError(auth.currentUser));
 }
 
-async function setupTeams(user) {
-await migrateUntagged();
-const teams = await detectTeams();
-if (!teams.length) { onSyncError(user)({ code: "permission-denied" }); return; }
-if (teams.includes("hoang")) migrateHoangBirth();
-let saved = null;
-try { saved = localStorage.getItem("CAR_TEAM"); } catch (e) {}
-const start = teams.includes(saved) ? saved : teams[0];
+function showTeams(teams) {
 if (teams.length > 1) {
 teamSelect.innerHTML = teams.map(t => `<option value="${t}">${TEAM_LABELS[t]}</option>`).join("");
-teamSelect.value = start;
+teamSelect.value = currentTeam;
 teamSelect.style.display = "";
 } else {
 teamSelect.style.display = "none";
 }
-switchTeam(start);
+}
+
+// 先用這台裝置記住的客戶群直接開始讀資料，權限檢查在背景跑完再更正
+async function setupTeams(user) {
+let saved = null, known = null;
+try { saved = localStorage.getItem("CAR_TEAM"); known = JSON.parse(localStorage.getItem("CAR_TEAMS_" + user.uid) || "null"); } catch (e) {}
+const fast = Array.isArray(known) && known.includes(saved);
+if (fast) { currentTeam = saved; showTeams(known); switchTeam(saved); }
+const teams = await detectTeams();
+if (auth.currentUser !== user) return;
+if (!teams.length) { onSyncError(user)({ code: "permission-denied" }); return; }
+try { localStorage.setItem("CAR_TEAMS_" + user.uid, JSON.stringify(teams)); } catch (e) {}
+if (teams.includes("hoang")) migrateHoangBirth();
+const start = fast && teams.includes(currentTeam) ? currentTeam : (teams.includes(saved) ? saved : teams[0]);
+currentTeam = start;
+showTeams(teams);
+if (!fast || start !== saved) switchTeam(start);
 }
 
 teamSelect.addEventListener("change", () => switchTeam(teamSelect.value));

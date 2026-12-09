@@ -8,11 +8,32 @@ appId: "1:754004537582:web:f31e387d02ca8c39bfc3ff"
 };
 firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
+// 手機本機快取：第二次打開先顯示上次的資料，再背景同步差異
+db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
 const recordsCol = db.collection("car_insurances");
+// 保單照片另外存在 recordPhotos/{id}（{ team, photos, updatedAt }），客戶資料只記 photoCount；舊資料的內嵌照片也認得
+const photosCol = db.collection("recordPhotos");
+function inlinePhotos(r) { return r && Array.isArray(r.photos) ? r.photos : (r && r.photo ? [r.photo] : null); }
+function photoCountOf(r) { const l = inlinePhotos(r); return l ? l.length : (Number(r && r.photoCount) || 0); }
+async function loadPhotos(r) {
+const l = inlinePhotos(r); if (l) return [...l];
+if (!r || !r.photoCount) return [];
+const d = await photosCol.doc(r.id).get();
+return d.exists && Array.isArray(d.data().photos) ? d.data().photos : [];
+}
+async function savePhotos(id, team, list) {
+const fit = [...(list || [])];
+while (fit.length > 1 && JSON.stringify(fit).length > 900000) fit.shift();
+const FVx = firebase.firestore.FieldValue;
+if (fit.length) await photosCol.doc(id).set({ team, photos: fit, updatedAt: FVx.serverTimestamp() });
+else { try { await photosCol.doc(id).delete(); } catch (e) {} }
+return { fields: { photoCount: fit.length, photos: FVx.delete(), photo: FVx.delete() }, dropped: (list || []).length - fit.length };
+}
 let allRecords = [];
 const TEAM_LABELS = { beetle: "甲霖的客戶", hoang: "阮氏秋恒的客戶", jimmy: "俊諺的客戶", p0911: "東東的客戶", angel: "湘的客戶", yiqi: "翊淇的客戶", diao: "刁哥的客戶", kairou: "凱柔的客戶" };
 let currentTeam = "beetle";
 let editTempPhotos = [];
+let editPhotosChanged = false, editPhotosReady = true;
 const expandedMonths = new Set();
 let sharedGeminiKey = "";
 function getStoredApiKey() { return sharedGeminiKey || localStorage.getItem("GEMINI_API_KEY") || ""; }
@@ -93,6 +114,7 @@ document.getElementById("editCameraInput").addEventListener("change", async (e) 
 if (!e.target.files[0]) return;
 const b64 = await compressForStorage(e.target.files[0]);
 editTempPhotos.push(b64);
+editPhotosChanged = true;
 renderEditPhotos();
 showToast("已暫存 1 張照片，可繼續拍攝！");
 e.target.value = "";
@@ -103,6 +125,7 @@ for (const f of files) {
 const b64 = await compressForStorage(f);
 editTempPhotos.push(b64);
 }
+editPhotosChanged = true;
 renderEditPhotos();
 showToast(`已新增 ${files.length} 張照片！`);
 e.target.value = "";
@@ -120,20 +143,6 @@ container.innerHTML = editTempPhotos.map((src, idx) => `
 </div>
 `).join('');
 }
-document.getElementById("editPhotoGallery").addEventListener("click", (e) => {
-const delBtn = e.target.closest("button[data-delindex]");
-if (delBtn) {
-const idx = parseInt(delBtn.getAttribute("data-delindex"), 10);
-editTempPhotos.splice(idx, 1);
-renderEditPhotos();
-return;
-}
-const thumb = e.target.closest("img.preview-edit-thumb");
-if (thumb) {
-const idx = parseInt(thumb.getAttribute("data-index"), 10);
-openLightbox(editTempPhotos[idx]);
-}
-});
 let currentLightboxSrc = "";
 let lightboxPhotosList = [];
 let currentLightboxIndex = 0;
@@ -219,6 +228,7 @@ const delBtn = e.target.closest("button[data-delindex]");
 if (delBtn) {
 const idx = parseInt(delBtn.getAttribute("data-delindex"), 10);
 editTempPhotos.splice(idx, 1);
+editPhotosChanged = true;
 renderEditPhotos();
 return;
 }
@@ -448,22 +458,20 @@ premium: feeVal,
 note: document.getElementById("aiNote").value.trim()
 };
 let photoNote = "";
+try {
+const ref = existId ? recordsCol.doc(existId) : recordsCol.doc();
 if (aiPhotoTemp) {
 const old = existId ? allRecords.find(r => r.id === existId) : null;
-const oldPhotos = old ? (Array.isArray(old.photos) ? old.photos : (old.photo ? [old.photo] : [])) : [];
-const merged = oldPhotos.concat([aiPhotoTemp]);
-// Firestore 單筆上限約 1MB，照片太多時保留最新的幾張
-while (merged.length > 1 && JSON.stringify({ ...(old || {}), ...data, photos: merged }).length > 900000) merged.shift();
-data.photos = merged;
-photoNote = merged.length < oldPhotos.length + 1 ? "（照片較多，已移除最舊的照片）" : "，保單照片已保存";
+const sp = await savePhotos(ref.id, (old && old.team) || currentTeam, (old ? await loadPhotos(old) : []).concat([aiPhotoTemp]));
+if (existId) Object.assign(data, sp.fields); else data.photoCount = sp.fields.photoCount;
+photoNote = sp.dropped ? "（照片較多，已移除最舊的照片）" : "，保單照片已保存";
 }
-try {
 if (existId) {
-await recordsCol.doc(existId).update(data);
+await ref.update(data);
 showToast("已完成續保並覆蓋更新" + photoNote + "！");
 } else {
 data.createdAt = firebase.firestore.FieldValue.serverTimestamp();
-await recordsCol.add({ ...data, team: currentTeam });
+await ref.set({ ...data, team: currentTeam });
 showToast("已建立新客戶保單" + photoNote + "！");
 }
 aiPhotoTemp = null;

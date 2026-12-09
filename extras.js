@@ -147,7 +147,6 @@ showToast("投保內容已儲存！");
 
 // ---------- 客戶資料卡 ----------
 const PROFILE_FIELDS = ["pName", "pBirth", "pGender", "pPhone", "pLine", "pEmail", "pAddress", "pReferrer", "pNote", "pOwner", "pPlate", "pModel", "pMfg", "pCc", "pIssue", "pEngine", "pChassis"];
-const PROFILE_SOURCES = ["轉介紹", "網路", "自己客戶", "其他"];
 let profRecord = null;
 let profIdNo = "";
 let profShowId = false;

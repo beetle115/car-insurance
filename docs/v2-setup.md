@@ -48,3 +48,18 @@ Vercel › 專案 › Settings › Environment Variables，新增：
 存好後重新部署一次。推播金鑰（VAPID）會在第一次有人開推播時自動產生，存在 Firestore `secrets/vapid`。
 
 每日推播由 `vercel.json` 的 cron 在 UTC 01:00（台灣 9:00）觸發；Hobby 方案的 cron 會在那個小時內的某個時間執行。
+
+## 3. 保單照片另外存（2026-12-09，加快載入）
+
+照片從 `car_insurances` 搬到 `recordPhotos/{客戶資料 id}`（`{ team, photos, updatedAt }`），客戶資料只記 `photoCount`。規則加這段：
+
+```
+    match /recordPhotos/{id} {
+      allow read, delete: if isOwner() || canUseTeam(resource.data.team);
+      allow create: if isOwner() || canUseTeam(request.resource.data.team);
+      allow update: if (isOwner() || canUseTeam(resource.data.team))
+                    && (isOwner() || canUseTeam(request.resource.data.team));
+    }
+```
+
+`photoBackup/*`（搬家前的原始資料備份）不要開任何規則，只給後台用。搬家由老闆在新版「設定 › 老闆專用 › 照片搬家」執行，可重複執行。
