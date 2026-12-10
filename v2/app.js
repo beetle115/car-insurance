@@ -258,7 +258,25 @@ function renderList() {
     });
   }
   box.innerHTML = html;
+  schedulePhotoPrefetch();
 }
+// 背景預先下載最急的幾位客戶的照片（過起保未繳、7 天內），點「通知」「照片」時就不用等；省流量模式不做
+let prefetchT = null;
+function schedulePhotoPrefetch() {
+  clearTimeout(prefetchT);
+  if (navigator.connection && navigator.connection.saveData) return;
+  prefetchT = setTimeout(async () => {
+    const today = todayIso();
+    const hot = S.records.filter(r => photoCountOf(r) && !inlinePhotos(r) && !isPaid(r) && (() => { const n = daysLeft(r, today); return n !== null && n >= -60 && n <= 7; })())
+      .sort((a, b) => daysLeft(a, today) - daysLeft(b, today)).slice(0, 5);
+    for (const r of hot) { try { await loadPhotos(r); } catch (e) {} }
+  }, 2000);
+}
+// 手指一碰到「照片」或「通知」就先開始下載照片
+$("list").addEventListener("pointerdown", (e) => {
+  const b = e.target.closest('[data-act="photos"],[data-act="notice"]'); const row = b && b.closest(".rec");
+  if (row) prefetchPhotos(byId(row.dataset.id));
+});
 $("list").addEventListener("click", (e) => {
   const mh = e.target.closest(".month-h");
   if (mh) { const m = Number(mh.dataset.month); S.openMonths.has(m) ? S.openMonths.delete(m) : S.openMonths.add(m); renderList(); return; }
@@ -713,6 +731,7 @@ function openDrawer(id, tab) {
     <div class="tabs" id="drTabs"><button type="button" data-tab="profile">資料卡</button><button type="button" data-tab="coverage">投保內容</button><button type="button" data-tab="photos">照片</button><button type="button" data-tab="log">紀錄</button></div>
     <div class="drawer-body" id="drBody"></div>`, () => { DR = null; });
   DR = { L, id, tab: tab || "profile" };
+  if (DR.tab !== "photos") prefetchPhotos(r);
   L.el.querySelector("#drTabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { DR.tab = b.dataset.tab; renderDrawerBody(); } });
   renderDrawerHead(); renderDrawerBody();
 }
