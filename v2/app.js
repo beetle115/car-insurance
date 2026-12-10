@@ -367,11 +367,11 @@ $("entryForm").addEventListener("submit", async (e) => {
       let note = "";
       const ref = existId ? recordsCol.doc(existId) : recordsCol.doc();
       let pay = null;
-      if ((it && it.stored) || (it && it.pay && it.pay.stored)) {
+      if ((it && it.stored) || payForSave(it, 0, false)) {
         const old = existId ? byId(existId) : null;
         const oldList = old ? await loadPhotos(old) : [];
         pay = payForSave(it, oldList.length, !!(it && it.stored));
-        const list = oldList.concat(it && it.stored ? [it.stored] : [], pay ? [pay.photo] : []);
+        const list = oldList.concat(it && it.stored ? [it.stored] : [], pay ? pay.photos : []);
         const sp = await savePhotos(ref.id, (old && old.team) || S.team, list);
         if (existId) Object.assign(data, sp.fields); else data.photoCount = sp.fields.photoCount;
         if (pay) {
@@ -437,54 +437,67 @@ function pickPhotos(cb) { photoCb = cb; $("photoInput").value = ""; $("photoInpu
 $("photoInput").addEventListener("change", async (e) => {
   const files = Array.from(e.target.files || []); if (!files.length || !photoCb) return;
   const out = []; for (const f of files) out.push(await compressImage(f, 1000, 0.7));
-  photoCb(out); photoCb = null;
+  photoCb(out, files); photoCb = null;
 });
 
-// ---------- 建檔時拍繳費單：當場辨識條碼／QR，存檔時一起存 ----------
+// ---------- 建檔時拍繳費單：條碼、QR Code 分開拍，各自辨識、各自重拍；存檔時一起存 ----------
 function renderPayBox() {
   const el = $("fPay"), it = FORM.item;
   if (FORM.mode !== "ai" || !it) { el.classList.add("hidden"); el.innerHTML = ""; return; }
-  const p = it.pay;
-  el.className = "pay-box" + (p && p.info && p.info.ok ? " ok" : "");
-  if (!p) {
-    el.innerHTML = `<b>繳費單</b><div class="s">投保內容沒問題的話，接著拍繳款單：系統會重畫超商條碼、把 QR Code 縮成短網址，存檔時一起存好。</div>
-      <button type="button" class="btn" id="fPayShot">📷 拍繳費單（條碼＋QR Code）</button>`;
-    return;
+  const p = it.pay || {}, bar = p.bar, qr = p.qr;
+  el.className = "pay-box" + (bar && bar.info && bar.info.ok && qr && qr.url ? " ok" : "");
+  let barHtml, qrHtml;
+  if (!bar) barHtml = `<button type="button" class="btn" data-shot="bar">📷 拍超商條碼</button>`;
+  else if (bar.busy) barHtml = `<div class="s">正在讀條碼…</div>`;
+  else {
+    const i = bar.info;
+    barHtml = `<div class="pay-res"><img src="${bar.barcodeUrl || bar.stored}" alt="超商條碼" data-pv="bar"><div class="s">${i.ok
+      ? `✓ 3 段條碼驗算通過<br>NT$${i.amount.toLocaleString()}${i.deadline ? `・期限 ${fmtMD(i.deadline)}` : ""}`
+      : `⚠️ 條碼沒辦法確認（${escHtml(i.reason || "")}），請靠近一點、對準 3 條條碼重拍`}</div></div>
+      <div class="row" style="gap:8px"><button type="button" class="btn2 btn-sm" style="flex:1" data-shot="bar">重拍條碼</button><button type="button" class="btn2 btn-sm" style="flex:1" data-del="bar">移除</button></div>`;
   }
-  if (p.busy) { el.innerHTML = `<b>繳費單</b><div class="s">正在辨識條碼和 QR Code…</div>`; return; }
-  const i = p.info, lines = [];
-  if (i.ok) lines.push(`✓ 超商條碼 3 段驗算通過`, `NT$${i.amount.toLocaleString()}${i.deadline ? `・期限 ${fmtMD(i.deadline)}` : ""}`);
-  else lines.push(`⚠️ 超商條碼沒辦法確認（${escHtml(i.reason || "")}），建議重拍清楚一點；不重拍也會附上原照片`);
-  if (i.url) lines.push("🔗 QR Code 已讀到繳費網址（存檔後縮成短網址）");
-  else lines.push("沒讀到 QR Code");
-  el.innerHTML = `<b>繳費單${i.ok ? " ✓" : ""}</b>
-    <div class="pay-res"><img src="${p.barcodeUrl || p.stored}" alt="繳費單" data-pv><div class="s">${lines.join("<br>")}</div></div>
-    <div class="row" style="gap:8px"><button type="button" class="btn2 btn-sm" style="flex:1" id="fPayShot">重拍</button><button type="button" class="btn2 btn-sm" style="flex:1" id="fPayDel">移除</button></div>`;
+  if (!qr) qrHtml = `<button type="button" class="btn" data-shot="qr">📷 拍 QR Code</button>`;
+  else if (qr.busy) qrHtml = `<div class="s">正在讀 QR Code…</div>`;
+  else qrHtml = `<div class="pay-res"><img src="${qr.stored}" alt="QR Code" data-pv="qr"><div class="s">${qr.url ? "✓ 已讀到繳費網址（存檔後縮成短網址）" : "⚠️ 沒讀到 QR Code，請靠近一點、讓 QR Code 佔畫面大一點重拍"}</div></div>
+      <div class="row" style="gap:8px"><button type="button" class="btn2 btn-sm" style="flex:1" data-shot="qr">重拍 QR Code</button><button type="button" class="btn2 btn-sm" style="flex:1" data-del="qr">移除</button></div>`;
+  el.innerHTML = `<b>繳費單</b><div class="s">條碼和 QR Code 分開拍，哪個沒讀到就只重拍那個。</div>
+    <div class="pay-part${bar && bar.info && bar.info.ok ? " ok" : ""}"><div class="pt">超商條碼${bar && bar.info && bar.info.ok ? " ✓" : ""}</div>${barHtml}</div>
+    <div class="pay-part${qr && qr.url ? " ok" : ""}"><div class="pt">QR Code（線上繳費）${qr && qr.url ? " ✓" : ""}</div>${qrHtml}</div>`;
 }
 $("fPay").addEventListener("click", (e) => {
   const it = FORM.item; if (!it) return;
-  if (e.target.closest("[data-pv]")) { openLightbox([it.pay.barcodeUrl, it.pay.stored].filter(Boolean), 0); return; }
-  if (e.target.closest("#fPayDel")) { it.pay = null; renderPayBox(); return; }
-  if (!e.target.closest("#fPayShot") || needKey()) return;
-  pickPhotos(async (list) => {
-    const stored = list[0]; if (!stored) return;
-    it.pay = { stored, busy: true }; if (FORM.item === it) renderPayBox();
-    let info, barcodeUrl = "";
-    try {
-      info = await analyzePayment({ id: "" }, [stored], apiKey(), null);   // 還沒存檔，短網址存檔後再建
-      info.short = "";
-      if (info.ok) barcodeUrl = URL.createObjectURL(await storeBarcodeFile(info, "繳費"));
-    } catch (err) { info = { ok: false, reason: err.message || "辨識失敗", kinds: ["payslip"], url: "", short: "", segs: [] }; }
-    it.pay = { stored, info, barcodeUrl };
+  it.pay = it.pay || {};
+  const pv = e.target.closest("[data-pv]");
+  if (pv) { const x = it.pay[pv.dataset.pv]; openLightbox([x.barcodeUrl, x.stored].filter(Boolean), 0); return; }
+  const del = e.target.closest("[data-del]"); if (del) { it.pay[del.dataset.del] = null; renderPayBox(); return; }
+  const shot = e.target.closest("[data-shot]"); if (!shot) return;
+  const kind = shot.dataset.shot;
+  pickPhotos(async (list, files) => {
+    const stored = list[0], orig = files && files[0]; if (!stored) return;
+    it.pay[kind] = { stored, busy: true }; if (FORM.item === it) renderPayBox();
+    if (kind === "bar") {
+      let info, barcodeUrl = "";
+      try {
+        info = await readStoreBarcode([orig, stored], apiKey());
+        if (info.ok) barcodeUrl = URL.createObjectURL(await storeBarcodeFile(info, "繳費"));
+      } catch (err) { info = { ok: false, segs: [], reason: err.message || "辨識失敗" }; }
+      it.pay.bar = { stored, info, barcodeUrl };
+    } else {
+      let url = ""; try { url = await readQRUrl([orig, stored]); } catch (err) {}
+      it.pay.qr = { stored, url };
+    }
     if (FORM.item === it) renderPayBox();
   });
 });
-// 存檔用：回傳要附加的照片，以及對應最後照片清單的 payInfo
+// 存檔用：要附加的照片（條碼、QR 各一張），以及對應的 payInfo 內容
 function payForSave(it, oldCount, hasPolicy) {
-  const p = it && it.pay;
-  if (!p || p.busy || !p.stored) return null;
-  const kind = p.info && p.info.kinds && p.info.kinds[0] === "both" ? "both" : "payslip";
-  return { photo: p.stored, kinds: Array(oldCount).fill("other").concat(hasPolicy ? ["policy"] : [], [kind]), info: p.info };
+  const p = it && it.pay; if (!p) return null;
+  const bar = p.bar && !p.bar.busy ? p.bar : null, qr = p.qr && !p.qr.busy ? p.qr : null;
+  const photos = [bar && bar.stored, qr && qr.stored].filter(Boolean);
+  if (!photos.length) return null;
+  const bi = bar ? bar.info : { ok: false, segs: [], reason: "沒拍條碼" };
+  const info = { ok: !!bi.ok, segs: bi.segs || [], amount: bi.amount || 0, deadline: bi.deadline || "", reason: bi.ok ? "" : (bi.reason || ""), url: (qr && qr.url) || "", short: "" };
+  return { photos, kinds: Array(oldCount).fill("other").concat(hasPolicy ? ["policy"] : [], photos.map(() => "payslip")), info };
 }
 
 // ---------- AI 拍照：排隊讀取 ----------
