@@ -418,3 +418,36 @@ input[type=date].inp::-webkit-date-and-time-value { text-align: left; }
 .pay-part { border-radius: 10px; background: rgba(15,23,42,.5); padding: 10px; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); }
 .pay-part.ok { border-color: rgba(5,150,105,.6); }
 .pay-part .pt { font-size: 13px; font-weight: 700; color: var(--soft); }
+
+/* ===== iPhone / iPad 安全區與可見高度（2026-12 盤查） =====
+   規則：1) 蓋在畫面上的東西都要避開瀏海/狀態列（上）和 Home 條（下）
+         2) 高度用 --vh（實際可見高度），不用 100vh（Safari 網址列會吃掉）
+         3) 關閉鈕至少 44×44，永遠在可見範圍內
+         4) 開啟時背景鎖住（JS: lockScroll），內容區自己捲、不把捲動傳給背景 */
+:root { --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); --vh: 100vh; }
+@supports (height: 100dvh) { :root { --vh: 100dvh; } }
+body.scroll-lock { position: fixed; left: 0; right: 0; overflow: hidden; }
+.x-btn { width: 44px; height: 44px; margin: -4px -8px 0 0; }
+.drawer, .popover, .modal, .lightbox, .drawer-body, .build.sheet .form-card { overscroll-behavior: contain; }
+.wrap { padding-top: calc(18px + var(--sat)); }
+.drawer { height: var(--vh); bottom: auto; padding-top: var(--sat); padding-bottom: var(--sab); }
+.modal { max-height: calc(var(--vh) * .88 - var(--sat)); top: calc(6vh + var(--sat)); }
+.modal > .modal-head:first-child { position: sticky; top: -20px; z-index: 2; margin: -20px -20px 0; padding: 16px 20px 8px; background: var(--card); }
+.popover { max-height: calc(var(--vh) * .7); top: calc(64px + var(--sat)); }
+.lightbox { padding: calc(16px + var(--sat)) 16px calc(16px + var(--sab)); }
+.lightbox img.main { max-height: calc(var(--vh) * .72 - var(--sat) - var(--sab)); }
+.login { padding: calc(24px + var(--sat)) 24px calc(24px + var(--sab)); }
+.toast { bottom: calc(90px + var(--sab)); }
+@media (min-width: 761px) {
+  /* iPad / 電腦：左欄緊貼上方，多出來的高度都給清單（右欄很高時不會把左欄撐開） */
+  .wrap { grid-template-rows: auto auto 1fr; }
+  .build { top: calc(16px + var(--sat)); max-height: calc(var(--vh) - 32px - var(--sat)); }
+}
+@media (max-width: 760px) {
+  .wrap { padding-top: calc(14px + var(--sat)); }
+  .modal { top: auto; max-height: calc(var(--vh) - var(--sat) - 12px); }
+  .popover { top: 0; height: var(--vh); max-height: var(--vh); padding-top: var(--sat); padding-bottom: var(--sab); }
+  .build.sheet .form-card { height: var(--vh); bottom: auto; padding-top: 0; padding-bottom: calc(120px + var(--sab)); }
+  .build.sheet .form-card > .form-head { position: sticky; top: 0; z-index: 3; margin: 0 -16px; padding: calc(8px + var(--sat)) 16px 8px; background: var(--card); border-bottom: 1px solid var(--line); }
+  .toast { bottom: calc(100px + var(--sab)); }
+}
