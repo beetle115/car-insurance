@@ -372,7 +372,7 @@ $("entryForm").addEventListener("submit", async (e) => {
         const oldList = old ? await loadPhotos(old) : [];
         pay = payForSave(it, oldList.length, !!(it && it.stored));
         const list = oldList.concat(it && it.stored ? [it.stored] : [], pay ? pay.photos : []);
-        const sp = await savePhotos(ref.id, (old && old.team) || S.team, list);
+        const sp = await savePhotos(ref.id, (old && old.team) || S.team, list, it && it.stored ? [oldList.length] : []);
         if (existId) Object.assign(data, sp.fields); else data.photoCount = sp.fields.photoCount;
         if (pay) {
           const fitted = sp.list;

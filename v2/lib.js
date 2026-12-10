@@ -80,11 +80,14 @@ function fitPhotos(list) {
 // 超過上限時先把照片縮小重存（從最大張開始），縮到最小還放不下才移除最舊的
 const SHRINK_STEPS = [[900, 0.62], [800, 0.55], [700, 0.5], [600, 0.45]];
 function photoSize(list) { return JSON.stringify(list).length; }
-async function shrinkPhotos(list) {
+// keep：要盡量保持清楚的照片（例如會傳給客戶的投保內容），其他照片全部縮完還不夠才縮它
+async function shrinkPhotos(list, keep) {
   let out = [...list];
-  for (const [dim, q] of SHRINK_STEPS) {
+  const keepSet = new Set(keep || []);
+  const groups = [out.map((p, i) => i).filter(i => !keepSet.has(i)), [...keepSet].filter(i => i < out.length)];
+  for (const group of groups) for (const [dim, q] of SHRINK_STEPS) {
     if (photoSize(out) <= PHOTO_DOC_MAX) break;
-    const order = out.map((p, i) => i).sort((a, b) => out[b].length - out[a].length);
+    const order = [...group].sort((a, b) => out[b].length - out[a].length);
     for (const i of order) {
       if (photoSize(out) <= PHOTO_DOC_MAX) break;
       try {
@@ -96,8 +99,8 @@ async function shrinkPhotos(list) {
   }
   return out;
 }
-async function savePhotos(id, team, list) {
-  const fit = fitPhotos(await shrinkPhotos(list || []));
+async function savePhotos(id, team, list, keep) {
+  const fit = fitPhotos(await shrinkPhotos(list || [], keep));
   if (fit.length) await photosCol.doc(id).set({ team, photos: fit, updatedAt: FV.serverTimestamp() });
   else { try { await photosCol.doc(id).delete(); } catch (e) {} }
   return { fields: { photoCount: fit.length, photos: FV.delete(), photo: FV.delete() }, dropped: (list || []).length - fit.length, list: fit };
