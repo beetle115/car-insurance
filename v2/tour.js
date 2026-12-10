@@ -21,7 +21,14 @@
   .tr-skip{background:none;border:0;color:#64748b;font-size:14px;padding:6px}
   .tr-wel{position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,.8);display:flex;align-items:center;justify-content:center;padding:16px}
   .tr-card{background:#fff;color:#0f172a;border-radius:22px;padding:20px;width:100%;max-width:420px;text-align:center;max-height:calc(100vh - 32px);overflow:auto}
-  .tr-card video{width:100%;max-height:58vh;border-radius:14px;background:#F7F3EE;margin:14px 0;display:block}`;
+  .tr-vbox{position:relative;margin:14px 0}
+  .tr-card video{width:100%;max-height:58vh;border-radius:14px;background:#F7F3EE;display:block}
+  .tr-sound{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);border:0;border-radius:999px;background:rgba(15,23,42,.88);color:#fff;font-weight:800;font-size:16px;padding:12px 20px;white-space:nowrap;box-shadow:0 8px 20px rgba(0,0,0,.3);animation:trpulse 1.4s ease-in-out infinite}
+  @keyframes trpulse{50%{transform:translateX(-50%) scale(1.06)}}
+  .tr-bigplay{position:absolute;left:50%;top:50%;width:76px;height:76px;margin:-38px;border-radius:50%;border:0;background:rgba(232,113,74,.95);color:#fff;font-size:30px}
+  .tr-prog{position:absolute;left:10px;right:10px;bottom:8px;height:4px;border-radius:2px;background:rgba(15,23,42,.15);overflow:hidden}
+  .tr-prog i{display:block;height:100%;width:0;background:#E8714A}
+  .tr-wait{color:#64748b;font-size:14px;padding:12px 0 4px}`;
   let styled = false, cur = null;
   function style() { if (styled) return; styled = true; const s = document.createElement("style"); s.textContent = css; document.head.appendChild(s); }
   const uid = () => (S.user && S.user.uid) || "";
@@ -33,19 +40,44 @@
   function clear() { document.querySelectorAll(".tr-hole,.tr-tip,.tr-wel,.tr-block").forEach(e => e.remove()); window.removeEventListener("resize", onResize); cur = null; }
   function onResize() { if (cur !== null) place(cur); }
 
+  // 第一次：自動播放、播完才出現「帶我走一遍」（不能快轉、不能先關）。選單重看：有控制列、按鈕直接出現。
+  // iPhone 不允許有聲自動播放時，先靜音播並顯示「點一下開聲音」；連靜音都不讓播（省電模式）就顯示大播放鍵。
   function welcome(fromMenu) {
     style(); clear();
     const w = document.createElement("div"); w.className = "tr-wel";
     w.innerHTML = `<div class="tr-card"><div style="font-size:21px;font-weight:900">${fromMenu ? "使用教學" : "歡迎使用車險追蹤系統 👋"}</div>
       <div style="color:#475569;font-size:14.5px;margin-top:6px">先花 80 秒看一下怎麼用，之後就很順手</div>
-      <video src="${VIDEO}" poster="${POSTER}" controls playsinline preload="none"></video>
-      <button type="button" class="tr-btn" data-go style="width:100%;height:46px;font-size:16px">帶我走一遍</button>
-      <div style="display:flex;justify-content:space-between;margin-top:10px"><span></span><button type="button" class="tr-skip" data-later>${fromMenu ? "關閉" : "以後再說"}</button></div></div>`;
+      <div class="tr-vbox"><video src="${VIDEO}" poster="${POSTER}" playsinline preload="auto" ${fromMenu ? "controls" : ""}></video>
+        <button type="button" class="tr-sound hidden" data-sound>🔊 點一下開聲音</button>
+        <button type="button" class="tr-bigplay hidden" data-play aria-label="播放">▶</button>
+        ${fromMenu ? "" : '<div class="tr-prog"><i></i></div>'}</div>
+      <div class="tr-wait ${fromMenu ? "hidden" : ""}" data-wait>影片播完就可以開始導覽</div>
+      <div class="${fromMenu ? "" : "hidden"}" data-acts>
+        <button type="button" class="tr-btn" data-go style="width:100%;height:46px;font-size:16px">帶我走一遍</button>
+        <div style="display:flex;justify-content:space-between;margin-top:10px"><span></span><button type="button" class="tr-skip" data-later>${fromMenu ? "關閉" : "以後再說"}</button></div></div></div>`;
     document.body.appendChild(w);
-    const v = w.querySelector("video");
-    v.addEventListener("ended", () => { w.querySelector("[data-go]").textContent = "看完了，帶我走一遍"; });
+    const v = w.querySelector("video"), snd = w.querySelector("[data-sound]"), big = w.querySelector("[data-play]");
+    const acts = w.querySelector("[data-acts]"), wait = w.querySelector("[data-wait]"), bar = w.querySelector(".tr-prog i");
+    const reveal = (txt) => { acts.classList.remove("hidden"); wait.classList.add("hidden"); if (txt) w.querySelector("[data-go]").textContent = txt; };
+    const tryPlay = async () => {
+      big.classList.add("hidden");
+      v.muted = false;
+      try { await v.play(); snd.classList.add("hidden"); return; } catch (e) {}
+      v.muted = true;
+      try { await v.play(); snd.classList.remove("hidden"); } catch (e) { big.classList.remove("hidden"); }
+    };
+    snd.addEventListener("click", () => { v.muted = false; snd.classList.add("hidden"); v.play().catch(() => {}); });
+    big.addEventListener("click", () => { v.muted = false; v.play().then(() => big.classList.add("hidden")).catch(() => {}); });
+    v.addEventListener("click", () => { if (v.muted) snd.click(); else if (v.paused) v.play().catch(() => {}); });
+    v.addEventListener("timeupdate", () => {
+      if (bar && v.duration) bar.style.width = (v.currentTime / v.duration * 100) + "%";
+      if (!fromMenu && v.duration) wait.textContent = `影片播完就可以開始導覽（還有 ${Math.max(0, Math.ceil(v.duration - v.currentTime))} 秒）`;
+    });
+    v.addEventListener("ended", () => { snd.classList.add("hidden"); reveal("看完了，帶我走一遍"); });
+    v.addEventListener("error", () => reveal());   // 影片載不到就不要卡住人
     w.querySelector("[data-go]").addEventListener("click", () => { v.pause(); start(); });
     w.querySelector("[data-later]").addEventListener("click", () => { v.pause(); clear(); markDone(); });
+    tryPlay();
   }
 
   function start() { style(); clear(); window.scrollTo(0, 0); window.addEventListener("resize", onResize); show(0); }
