@@ -402,5 +402,3 @@ table.tbl td { padding: 9px 10px; border-top: 1px solid rgba(255,255,255,0.06); 
 .so-chip.name { background: rgba(148,163,184,.18); color: #cbd5e1; }
 .so-acts { display: flex; gap: 8px; margin-top: 8px; }
 .so-acts button { flex: 1; }
-.src-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 2px; }
-.src-pick button { height: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; font-size: 17px; font-weight: 800; border-radius: 14px; }

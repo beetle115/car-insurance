@@ -439,21 +439,8 @@ function needKey() {
 }
 $("aiCameraBtn").addEventListener("click", () => { if (!needKey()) { $("camInput").value = ""; $("camInput").click(); } });
 $("aiAlbumBtn").addEventListener("click", () => { if (!needKey()) { $("albumInput").value = ""; $("albumInput").click(); } });
-// 手機按「拍保單建檔」：先選「拍照」或「讀取照片」（從相簿選，可多張）
-$("mobCameraBtn").addEventListener("click", () => {
-  if (needKey()) return;
-  const L = openLayer("modal", `${head("拍保單建檔", "AI 會讀照片，直接帶入表單")}
-    <div class="src-pick">
-      <button type="button" class="btn" data-src="cam"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>拍照</button>
-      <button type="button" class="btn2" data-src="album"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg>讀取照片</button>
-    </div>
-    <div class="muted" style="font-size:12px;text-align:center">讀取照片可以一次選多張</div>`);
-  L.el.querySelector(".src-pick").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-src]"); if (!b) return;
-    const inp = $(b.dataset.src === "cam" ? "camInput" : "albumInput");
-    closeLayer(L); inp.value = ""; inp.click();
-  });
-});
+// 手機按「拍保單建檔」：直接開 iPhone 原生選單（照片圖庫／拍照／選擇檔案），可多選
+$("mobCameraBtn").addEventListener("click", () => { if (!needKey()) { $("albumInput").value = ""; $("albumInput").click(); } });
 $("dropZone").addEventListener("click", (e) => { if (e.target === $("dropZone") && !needKey()) { $("albumInput").value = ""; $("albumInput").click(); } });
 $("camInput").addEventListener("change", (e) => addFiles(e.target.files));
 $("albumInput").addEventListener("change", (e) => addFiles(e.target.files));
