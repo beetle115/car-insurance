@@ -2,7 +2,7 @@
 // 看過（看完、略過或「以後再說」）就記在 userPrefs/{uid}.tourDone，換手機也不會再跳；選單「使用教學」可隨時重看。
 (function () {
   const VIDEO = "/v2/tutorial.mp4", POSTER = "/v2/tutorial-cover.jpg";
-  const isMob = () => window.matchMedia("(max-width: 760px)").matches;
+  const isMob = () => window.matchMedia("(max-width: 1199px)").matches;  // iPad 也用底部按鈕建檔
   const STEPS = [
     { sel: () => isMob() ? "#mobCameraBtn" : "#aiCameraBtn", title: "① 拍保單建檔", text: "新客戶拍一張保單，名字、車牌、起保日、保費會自己帶出來，看一下沒錯就存檔。繳費單也可以順便拍。" },
     { sel: () => ".utrack", title: "② 今天要做什麼", text: "紅色是過了起保日還沒繳，黃色是 7 天內要起保。點下面的數字可以只看那一類。" },

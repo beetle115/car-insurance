@@ -6,6 +6,8 @@ const S = {
   rate: Number(localStorage.getItem("CAR_RATE") || 15)
 };
 const isMobile = () => window.matchMedia("(max-width: 760px)").matches;
+// 手機和 iPad（含橫式）建檔用「滑出面板」，只有電腦大螢幕右側常駐建檔欄
+const useSheet = () => window.matchMedia("(max-width: 1199px)").matches;
 function apiKey() { return S.sharedKey || localStorage.getItem("GEMINI_API_KEY") || ""; }
 function defaultRemind() { try { const v = JSON.parse(localStorage.getItem("CAR_DEFAULT_REMIND") || "null"); if (Array.isArray(v) && v.length) return v; } catch (e) {} return DEFAULT_REMIND; }
 setGlobalRemind(defaultRemind());
@@ -330,7 +332,7 @@ function resetForm() {
   $("entryForm").reset(); setComp({ has: true, aligned: true }); markWarn(null);
   $("formTitle").textContent = "手動輸入"; $("modeSeg").classList.add("hidden"); $("formHint").classList.add("hidden");
   $("fCoverage").classList.add("hidden"); $("fPhotosWrap").classList.add("hidden"); $("fPay").classList.add("hidden"); $("fPay").innerHTML = "";
-  $("formCancelBtn").textContent = "清空"; $("formSaveBtn").textContent = isMobile() ? "儲存" : "儲存（Enter）"; $("formSaveBtn").disabled = false;
+  $("formCancelBtn").textContent = "清空"; $("formSaveBtn").textContent = useSheet() ? "儲存" : "儲存（Enter）"; $("formSaveBtn").disabled = false;
   renderQueue();
 }
 $("formCancelBtn").addEventListener("click", () => {
@@ -452,7 +454,7 @@ function editRecord(id) {
   FORM.photosReady = !photoCountOf(r);
   loadPhotos(r).then(l => { if (FORM.editId !== id) return; FORM.photos = l.concat(FORM.photos); FORM.photosReady = true; renderFormPhotos(); })
     .catch(() => { if (FORM.editId === id) $("fPhotos").innerHTML = '<span class="muted" style="font-size:12px">照片載入失敗，這次編輯不會動到照片</span>'; });
-  if (isMobile()) showBuildSheet(true); else window.scrollTo({ top: 0, behavior: "smooth" });
+  if (useSheet()) showBuildSheet(true); else window.scrollTo({ top: 0, behavior: "smooth" });
 }
 function renderFormPhotos() {
   $("fPhotos").innerHTML = FORM.photos.map((p, i) => `<div class="thumb"><img src="${p}" data-i="${i}" alt="照片 ${i + 1}"><button type="button" class="del" data-del="${i}" aria-label="刪除照片">×</button></div>`).join("") +
@@ -613,11 +615,11 @@ function loadItem(it) {
   if (!it) return;
   resetForm();
   FORM.mode = "ai"; FORM.item = it; FORM.coverage = it.coverage || null;
-  $("formCancelBtn").textContent = "略過"; $("formSaveBtn").textContent = isMobile() ? "確認存檔" : "確認存檔（Enter）";
+  $("formCancelBtn").textContent = "略過"; $("formSaveBtn").textContent = useSheet() ? "確認存檔" : "確認存檔（Enter）";
   renderItemState(); renderPayBox();
   if (it.status === "done") applyParsed(it);
   renderQueue();
-  if (isMobile()) showBuildSheet(true);
+  if (useSheet()) showBuildSheet(true);
 }
 function renderItemState() {
   const it = FORM.item; if (!it) return;
