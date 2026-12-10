@@ -65,12 +65,28 @@ function cleanDate(dStr) {
 const PHOTO_DOC_MAX = 900000;
 function inlinePhotos(r) { return r && Array.isArray(r.photos) ? r.photos : (r && r.photo ? [r.photo] : null); }
 function photoCountOf(r) { const l = inlinePhotos(r); return l ? l.length : (Number(r && r.photoCount) || 0); }
+// 照片快取：同一位客戶看過就不重抓；先用手機裡存過的（離線快取），張數對得上就直接顯示，同時在背景向伺服器更新
+const PHOTO_MEM = new Map();   // id -> { n: 張數, list }
+const PHOTO_INFLIGHT = new Map();
+const docPhotos = (d) => d && d.exists && Array.isArray(d.data().photos) ? d.data().photos : [];
+async function fetchPhotos(id, n) {
+  const ref = photosCol.doc(id);
+  let fromCache = null;
+  try { fromCache = docPhotos(await ref.get({ source: "cache" })); } catch (e) {}
+  const server = ref.get().then(d => { const l = docPhotos(d); PHOTO_MEM.set(id, { n: l.length, list: l }); return l; });
+  if (fromCache && fromCache.length && fromCache.length === n) { server.catch(() => {}); PHOTO_MEM.set(id, { n, list: fromCache }); return fromCache; }
+  return server;
+}
 async function loadPhotos(r) {
   const l = inlinePhotos(r); if (l) return [...l];
   if (!r || !r.photoCount) return [];
-  const d = await photosCol.doc(r.id).get();
-  return d.exists && Array.isArray(d.data().photos) ? d.data().photos : [];
+  const n = Number(r.photoCount), hit = PHOTO_MEM.get(r.id);
+  if (hit && hit.n === n) return [...hit.list];
+  if (!PHOTO_INFLIGHT.has(r.id)) PHOTO_INFLIGHT.set(r.id, fetchPhotos(r.id, n).finally(() => PHOTO_INFLIGHT.delete(r.id)));
+  return [...(await PHOTO_INFLIGHT.get(r.id))];
 }
+// 預先下載（打開客戶、手指碰到「照片」按鈕時），等真的要看時就已經好了
+function prefetchPhotos(r) { if (r && !inlinePhotos(r) && r.photoCount) loadPhotos(r).catch(() => {}); }
 function fitPhotos(list) {
   const out = [...list];
   while (out.length > 1 && JSON.stringify(out).length > PHOTO_DOC_MAX) out.shift();
@@ -81,9 +97,10 @@ async function savePhotos(id, team, list) {
   const fit = fitPhotos(list || []);
   if (fit.length) await photosCol.doc(id).set({ team, photos: fit, updatedAt: FV.serverTimestamp() });
   else { try { await photosCol.doc(id).delete(); } catch (e) {} }
+  PHOTO_MEM.set(id, { n: fit.length, list: [...fit] });
   return { fields: { photoCount: fit.length, photos: FV.delete(), photo: FV.delete() }, dropped: (list || []).length - fit.length };
 }
-async function deletePhotos(id) { try { await photosCol.doc(id).delete(); } catch (e) {} }
+async function deletePhotos(id) { PHOTO_MEM.delete(id); try { await photosCol.doc(id).delete(); } catch (e) {} }
 
 // 倒數以「起保日」為準：先登記續保通知單，客戶繳費後保期才正式啟動
 function dueDate(r) { return r.startDate || r.expiryDate || ""; }
