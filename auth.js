@@ -79,7 +79,6 @@ loginOverlay.classList.remove("hidden");
 
 // ===== 客戶群（甲霖 / 夥伴）：資料依 team 欄位分開，權限由 Firestore 規則把關 =====
 const teamSelect = document.getElementById("teamSelect");
-const TEAM_IDS = Object.keys(TEAM_LABELS);
 
 function onSyncError(user) {
 return (err) => {
@@ -92,7 +91,20 @@ showToast("資料讀取失敗：" + (err && err.message || "請重新整理"));
 };
 }
 
+// 夥伴名單（老闆在新版「設定 › 夥伴帳號」維護）：把新開的客戶群名稱補進來
+async function loadAccessLabels() {
+try {
+const d = await db.doc("config/access").get();
+const a = d.exists ? d.data() : null;
+if (!a || !a.teams) return;
+Object.keys(a.teams).sort((x, y) => (a.teams[x].order ?? 999) - (a.teams[y].order ?? 999))
+.forEach(t => { TEAM_LABELS[t] = a.teams[t].label || t; });
+} catch (e) { /* 沒有權限或規則未更新：沿用內建名單 */ }
+}
+
 async function detectTeams() {
+await loadAccessLabels();
+const TEAM_IDS = Object.keys(TEAM_LABELS);
 const ok = [];
 await Promise.all(TEAM_IDS.map(async t => {
 try { await recordsCol.where("team", "==", t).limit(1).get(); ok.push(t); }

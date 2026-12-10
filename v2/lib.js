@@ -25,6 +25,31 @@ const PEOPLE = {
   "briskly0405@gmail.com": "刁哥", "iso900235@gmail.com": "刁哥太太",
   "rouuu12@gmail.com": "凱柔", "jerry19950407@gmail.com": "邱邱", "kitty24272003@gmail.com": "玉敏", "yishaohuang@gmail.com": "奕韶", "iam941349@gmail.com": "柔鈺"
 };
+// 夥伴名單：以 Firestore config/access 為準（老闆在「設定 › 夥伴帳號」自己改）；上面兩份是還沒建名單前的預設值。
+// 名單格式：{ teams: { id: { label, active } }, members: { email: [teamId…] }, names: { email: 名字 } }
+const BUILTIN_MEMBERS = {
+  beetle: ["as41877056@gmail.com"], hoang: ["thuhangnguyen205@gmail.com"], jimmy: ["jimmy7290@gmail.com"],
+  p0911: ["t0911688187@gmail.com"], angel: ["angel21535@gmail.com"], yiqi: ["lawbigma@gmail.com", "as41877056@gmail.com"],
+  diao: ["briskly0405@gmail.com", "iso900235@gmail.com"], kairou: ["rouuu12@gmail.com"], qiuqiu: ["jerry19950407@gmail.com"],
+  yumin: ["kitty24272003@gmail.com"], yishao: ["yishaohuang@gmail.com"], rouyu: ["iam941349@gmail.com"]
+};
+const BUILTIN_LABELS = Object.assign({}, TEAM_LABELS), BUILTIN_PEOPLE = Object.assign({}, PEOPLE);
+function builtinAccess() {
+  const teams = {}, members = {}, names = {};
+  Object.keys(BUILTIN_LABELS).forEach((t, i) => { teams[t] = { label: BUILTIN_LABELS[t], active: true, order: i }; });
+  Object.keys(BUILTIN_MEMBERS).forEach(t => BUILTIN_MEMBERS[t].forEach(e => { (members[e] = members[e] || []).push(t); }));
+  Object.keys(BUILTIN_PEOPLE).forEach(e => { if (e !== OWNER_EMAIL) names[e] = BUILTIN_PEOPLE[e]; });
+  return { teams, members, names };
+}
+// 把名單套進 TEAM_LABELS / PEOPLE（照 order 排）
+function applyAccess(a) {
+  if (!a || !a.teams) return;
+  const ids = Object.keys(a.teams).sort((x, y) => (a.teams[x].order ?? 999) - (a.teams[y].order ?? 999));
+  Object.keys(TEAM_LABELS).forEach(k => delete TEAM_LABELS[k]);
+  ids.forEach(t => { TEAM_LABELS[t] = a.teams[t].label || t; });
+  Object.assign(PEOPLE, a.names || {});
+}
+try { applyAccess(JSON.parse(localStorage.getItem("CAR_ACCESS") || "null")); } catch (e) {}
 const NOTICE_LANG = { hoang: "vi" };
 const DEFAULT_REMIND = [1];            // 預設：起保日前 1 天
 const REMIND_OPTIONS = [[0, "起保當天"], [1, "前 1 天"], [3, "前 3 天"], [7, "前 1 週"], [14, "前 2 週"], [30, "前 1 個月"]];
@@ -93,12 +118,34 @@ function fitPhotos(list) {
   return out;
 }
 // 先寫照片，再回傳要一起寫進客戶資料的欄位（photoCount，並清掉舊的內嵌照片）
-async function savePhotos(id, team, list) {
-  const fit = fitPhotos(list || []);
+// 超過上限時先把照片縮小重存（從最大張開始），縮到最小還放不下才移除最舊的
+const SHRINK_STEPS = [[900, 0.62], [800, 0.55], [700, 0.5], [600, 0.45]];
+function photoSize(list) { return JSON.stringify(list).length; }
+// keep：要盡量保持清楚的照片（例如會傳給客戶的投保內容），其他照片全部縮完還不夠才縮它
+async function shrinkPhotos(list, keep) {
+  let out = [...list];
+  const keepSet = new Set(keep || []);
+  const groups = [out.map((p, i) => i).filter(i => !keepSet.has(i)), [...keepSet].filter(i => i < out.length)];
+  for (const group of groups) for (const [dim, q] of SHRINK_STEPS) {
+    if (photoSize(out) <= PHOTO_DOC_MAX) break;
+    const order = [...group].sort((a, b) => out[b].length - out[a].length);
+    for (const i of order) {
+      if (photoSize(out) <= PHOTO_DOC_MAX) break;
+      try {
+        const img = new Image(); img.src = out[i]; await img.decode();
+        const smaller = drawJpeg(img, dim, q);
+        if (smaller.length < out[i].length) out[i] = smaller;
+      } catch (e) {}
+    }
+  }
+  return out;
+}
+async function savePhotos(id, team, list, keep) {
+  const fit = fitPhotos(await shrinkPhotos(list || [], keep));
   if (fit.length) await photosCol.doc(id).set({ team, photos: fit, updatedAt: FV.serverTimestamp() });
   else { try { await photosCol.doc(id).delete(); } catch (e) {} }
   PHOTO_MEM.set(id, { n: fit.length, list: [...fit] });
-  return { fields: { photoCount: fit.length, photos: FV.delete(), photo: FV.delete() }, dropped: (list || []).length - fit.length };
+  return { fields: { photoCount: fit.length, photos: FV.delete(), photo: FV.delete() }, dropped: (list || []).length - fit.length, list: fit };
 }
 async function deletePhotos(id) { PHOTO_MEM.delete(id); try { await photosCol.doc(id).delete(); } catch (e) {} }
 
@@ -157,16 +204,17 @@ function recordFee(r) {
 function isCar(r) { return (r.vehicleType || "").includes("汽"); }
 function compState(r) {
   const has = r.hasCompulsory !== undefined ? !!r.hasCompulsory : !r.uncompulsory;
-  const aligned = has ? (r.compulsoryAligned !== undefined ? !!r.compulsoryAligned : true) : false;
+  // 「含強制險」＝強制險是不是在我這裡買的；「切齊」＝強制險日期有沒有跟任意險切齊。兩個各自獨立
+  // 舊資料（沒有 compIndep）在「未含強」時切齊被強制關掉，那個值沒有意義，當作切齊
+  const aligned = r.compulsoryAligned === undefined || (!has && !r.compIndep) ? true : !!r.compulsoryAligned;
   return { has, aligned, compStart: r.compulsoryStartDate || "" };
 }
 function compFields(has, aligned, compStart) {
-  aligned = has && aligned;
-  return { hasCompulsory: has, compulsoryAligned: aligned, compulsoryStartDate: has && !aligned ? (compStart || "") : "", uncompulsory: !(has && aligned) };
+  return { hasCompulsory: !!has, compulsoryAligned: !!aligned, compIndep: true, compulsoryStartDate: !aligned ? (compStart || "") : "", uncompulsory: !(has && aligned) };
 }
 function compFromAi(p) {
   const has = p.hasCompulsory !== undefined ? !!p.hasCompulsory : !p.uncompulsory;
-  if (!has) return { has: false, aligned: false, compStart: "" };
+  if (!has) return { has: false, aligned: true, compStart: "" };   // 保單上沒有強制險：切齊與否讀不到，預設切齊，可自己關
   const cs = cleanDate(p.compulsoryStartDate || ""), ce = cleanDate(p.compulsoryEndDate || "");
   const vs = cleanDate(p.startDate || ""), ve = cleanDate(p.endDate || "");
   let aligned = true;
