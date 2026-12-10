@@ -176,12 +176,26 @@ const ICON = {
   doc: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M10 12h5M10 16h5"/></svg>',
   chk: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l4 4 10-10"/></svg>'
 };
+// 還沒投保車險（只有個資）的客戶：沒有通知／繳費，主要按鈕是「補車險」
+function recRowNoPolicy(r) {
+  const more = `<button type="button" class="a-x" data-act="edit">編輯</button>${canMove() ? '<button type="button" class="a-x" data-act="move">移到誰的客戶</button>' : ""}<button type="button" class="a-x a-del" data-act="delete">刪除</button>
+      <button type="button" class="a-more" data-act="more" aria-label="更多"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>`;
+  return `<article class="rec nopol" data-id="${r.id}" style="--u:var(--calm)">
+    <div class="r1"><span class="name">${escHtml(r.clientName || "（無姓名）")}</span>${r.plateNumber ? `<span class="plate">${escHtml(r.plateNumber)}</span>` : ""}<span class="status">未投保</span></div>
+    <div class="r2"><span>${r.plateNumber ? (isCar(r) ? "汽車" : "機車") : "還沒有車牌"}</span><span>${r.hasProfile ? "資料卡已建" : "資料卡未填"}</span></div>
+    <div class="acts">
+      <button type="button" class="a-notice" data-act="addPolicy">${ICON.cam}補車險</button>
+      <button type="button" data-act="profile">資料卡</button>
+      ${more}
+    </div></article>`;
+}
 function recRow(r, today) {
+  if (!dueDate(r)) return recRowNoPolicy(r);
   const n = daysLeft(r, today), due = dueDate(r), paid = isPaid(r);
   const u = paid ? "var(--green)" : n === null ? "var(--calm)" : n < 0 ? "var(--red)" : n <= 7 ? "var(--amber)" : n <= 30 ? "var(--indigo)" : "var(--calm)";
   let status;
   if (paid) status = "已繳費";
-  else if (n === null) status = "沒有日期";
+  else if (n === null) status = "未投保";
   else if (n < 0) status = `過起保<span class="num">${-n}</span>天`;
   else if (n === 0) status = "今天起保";
   else if (n === 1) status = "明天起保";
@@ -230,7 +244,8 @@ function renderList() {
   let html = "";
   if (S.view === "month") {
     const groups = {}; for (let i = 1; i <= 12; i++) groups[i] = [];
-    list.forEach(r => { const d = dueDate(r); const m = d ? parseInt(d.split("-")[1], 10) : 0; (groups[m] || groups[1]).push(r); });
+    const noPol = [];
+    list.forEach(r => { const d = dueDate(r); if (!d) { noPol.push(r); return; } const m = parseInt(d.split("-")[1], 10); (groups[m] || groups[1]).push(r); });
     for (let k = 0; k < 12; k++) {
       const m = ((new Date().getMonth()) + k) % 12 + 1;   // 從這個月開始排
       const g = groups[m].sort((a, b) => dueDate(a).slice(5).localeCompare(dueDate(b).slice(5)));
@@ -240,8 +255,13 @@ function renderList() {
       html += `<button type="button" class="month-h" data-month="${m}"><span class="row" style="gap:10px"><b>${m} 月</b><span class="chip chip-gray">${g.length} 筆</span>${g.length ? `<span style="font-size:13px;color:#34d399">推估收入 NT$ ${inc.toLocaleString()}</span>` : ""}</span><span class="muted">${open ? "▲" : "▼"}</span></button>`;
       if (open && g.length) html += `<div class="rgroup">${g.map(r => recRow(r, today)).join("")}</div>`;
     }
+    if (noPol.length) {
+      const open = S.openMonths.has(0);
+      html += `<button type="button" class="month-h" data-month="0"><span class="row" style="gap:10px"><b>未投保車險</b><span class="chip chip-gray">${noPol.length} 筆</span><span class="muted" style="font-size:13px">只有個資，拍保單後自動歸到月份</span></span><span class="muted">${open ? "▲" : "▼"}</span></button>`;
+      if (open) html += `<div class="rgroup">${noPol.map(r => recRow(r, today)).join("")}</div>`;
+    }
   } else {
-    const order = [["overdue", "已過起保日未繳"], ["week", "這週要處理（7 天內）"], ["month", "30 天內"], ["later", "之後"], ["lost", "過起保日超過 60 天（可能已沒續保）"], ["paid", "已繳費"], ["nodate", "沒有日期"]];
+    const order = [["overdue", "已過起保日未繳"], ["week", "這週要處理（7 天內）"], ["month", "30 天內"], ["later", "之後"], ["lost", "過起保日超過 60 天（可能已沒續保）"], ["paid", "已繳費"], ["nodate", "未投保車險（只有個資）"]];
     const groups = {}; order.forEach(([k]) => groups[k] = []);
     list.forEach(r => groups[isPaid(r) && dueDate(r) ? "paid" : urgencyGroup(daysLeft(r, today))].push(r));
     groups.paid.sort((a, b) => dueDate(b).localeCompare(dueDate(a)));
@@ -286,7 +306,8 @@ $("list").addEventListener("click", (e) => {
   if (gt) { const k = gt.dataset.grp; S.openGroups.has(k) ? S.openGroups.delete(k) : S.openGroups.add(k); renderList(); return; }
   const row = e.target.closest(".rec"); if (!row) return;
   const id = row.dataset.id, act = (e.target.closest("[data-act]") || {}).dataset?.act;
-  if (act === "notice") openNotice(id);
+  if (act === "addPolicy") addPolicyFor(id);
+  else if (act === "notice") openNotice(id);
   else if (act === "renew") openRenew(id);
   else if (act === "photos" || act === "coverage") openDrawer(id, act);
   else if (act === "more") openMoreMenu(e.target.closest("[data-act]"), id);
@@ -341,6 +362,7 @@ function resetForm() {
   FORM.photos = []; FORM.coverage = null; FORM.dirty = false; FORM.touched = new Set();
   $("entryForm").reset(); setComp({ has: true, aligned: true }); markWarn(null);
   $("formTitle").textContent = "手動輸入"; $("modeSeg").classList.add("hidden"); $("formHint").classList.add("hidden");
+  setDocMode(false); $("fDocs").classList.add("hidden"); $("fDocs").innerHTML = "";
   $("fCoverage").classList.add("hidden"); $("fPhotosWrap").classList.add("hidden"); $("fPay").classList.add("hidden"); $("fPay").innerHTML = "";
   $("formCancelBtn").textContent = "清空"; $("formSaveBtn").textContent = useSheet() ? "儲存" : "儲存（Enter）"; $("formSaveBtn").disabled = false;
   renderQueue();
@@ -354,7 +376,12 @@ $("mobManualBtn").addEventListener("click", () => { resetForm(); showBuildSheet(
 // 舊客戶比對
 function refreshMatch() {
   const p = $("fPlate").value, n = $("fName").value;
-  FORM.matched = findMatchedRecord(S.records, p, n) || (FORM.item && FORM.item.parsed ? findMatchedRecord(S.records, FORM.item.parsed.plateNumber, n) : null);
+  const tgt = FORM.item && FORM.item.target ? byId(FORM.item.target) : null;
+  // 只有姓名時：證件 → 同名客戶；保單 → 同名、還沒投保車險的客戶（先用證件建的）
+  const isDoc = !!(FORM.item && FORM.item.kind === "doc");
+  const byName = n.trim() ? S.records.find(r => (r.clientName || "").trim() === n.trim() && (isDoc || !dueDate(r))) : null;
+  FORM.matched = tgt || findMatchedRecord(S.records, p, n) || (FORM.item && FORM.item.parsed && !isDoc ? findMatchedRecord(S.records, FORM.item.parsed.plateNumber, n) : null) || byName;
+  if (tgt && !FORM.locked) { FORM.aiMode = "old"; renderMatch(); return; }
   if (!FORM.locked) {
     const m = FORM.matched;
     FORM.aiMode = m && (normPlate(m.plateNumber) === normPlate(p) || (n.trim() && (m.clientName || "").trim() === n.trim())) ? "old" : "new";
@@ -366,12 +393,12 @@ function renderMatch() {
   seg.classList.toggle("hidden", FORM.mode !== "ai");
   seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.mode === FORM.aiMode));
   if (FORM.mode !== "ai") return;
-  const desc = m ? `${escHtml(m.clientName || "（無姓名）")}｜${escHtml(m.plateNumber || "")}｜${escHtml(m.company || "")}` : "";
+  const desc = m ? [m.clientName || "（無姓名）", m.plateNumber, dueDate(m) ? m.company : "未投保車險"].filter(Boolean).map(escHtml).join("｜") : "";
   hint.classList.remove("hidden");
   if (FORM.aiMode === "old" && m) {
     const cur = $("fName").value.trim(), diff = cur && m.clientName && m.clientName.trim() !== cur;
     hint.className = "hint " + (diff ? "warn" : "ok");
-    hint.innerHTML = diff ? `姓名不同（舊資料：${escHtml(m.clientName)}／這次：${escHtml(cur)}）。如果是新客戶，請切到「新客戶」` : `找到舊客戶：${desc}，存檔會更新這筆`;
+    hint.innerHTML = diff ? `姓名不同（舊資料：${escHtml(m.clientName)}／這次：${escHtml(cur)}）。如果是新客戶，請切到「新客戶」` : `找到舊客戶：${desc}，${!dueDate(m) && FORM.item && FORM.item.kind !== "doc" ? "存檔會補上車險，移到對應月份" : "存檔會更新這筆"}`;
   } else if (FORM.aiMode === "old") { hint.className = "hint warn"; hint.textContent = "找不到相符的舊客戶，存檔時會建立新客戶"; }
   else if (m) { hint.className = "hint info"; hint.innerHTML = `有相似的舊客戶：${desc}。如果是同一位，請切到「舊客戶續保」`; }
   else hint.classList.add("hidden");
@@ -379,7 +406,7 @@ function renderMatch() {
 $("modeSeg").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-mode]"); if (!b) return;
   FORM.aiMode = b.dataset.mode; FORM.locked = true;
-  if (FORM.aiMode === "old" && FORM.matched) $("fPlate").value = FORM.matched.plateNumber;
+  if (FORM.aiMode === "old" && FORM.matched) { if (FORM.matched.plateNumber) $("fPlate").value = FORM.matched.plateNumber; }
   else if (FORM.aiMode === "new" && FORM.item && FORM.item.parsed) $("fPlate").value = (FORM.item.parsed.plateNumber || "").toUpperCase();
   renderMatch();
 });
@@ -388,6 +415,7 @@ $("modeSeg").addEventListener("click", (e) => {
 $("entryForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const v = getForm();
+  if (FORM.mode === "ai" && FORM.item && FORM.item.kind === "doc") return saveDocCustomer(v);
   if (!v.clientName || !v.plateNumber || !v.startDate) { toast("姓名、車牌、起保日要填"); return; }
   const data = { ...v, expiryDate: v.startDate, premium: v.fee, ...compFields($("fHasComp").checked, $("fAligned").checked, $("fCompStart").value), note: $("fNote").value.trim() };
   $("formSaveBtn").disabled = true;
@@ -426,6 +454,8 @@ $("entryForm").addEventListener("submit", async (e) => {
       }
       if (existId) { await ref.update({ ...data, renewedAt: FV.serverTimestamp() }); toast("已更新舊客戶" + note); }
       else { await ref.set({ ...data, team: S.team, createdAt: FV.serverTimestamp() }); toast("已建立新客戶" + note); }
+      // 跟保單一起選到的證件 → 存進資料卡（失敗不影響保單）
+      if (it && (it.docs || []).length) saveItemProfile(ref.id, existId ? ((byId(existId) || {}).team || S.team) : S.team, it).catch(e => toast("證件存進資料卡失敗：" + e.message));
       // 存好後再建短網址（後台要確認這筆客戶存在）
       if (data.payInfo && data.payInfo.url) makeShortLink(S.user, ref.id, data.payInfo.url).then(sh => ref.update({ "payInfo.short": sh })).catch(() => {});
       logAi(it, v);
@@ -442,6 +472,40 @@ $("entryForm").addEventListener("submit", async (e) => {
   } catch (err) { alert("存檔失敗：" + err.message); }
   $("formSaveBtn").disabled = false;
 });
+// 證件 → 資料卡：讀到的欄位只補空的（不蓋掉資料卡已經填好的），證件照片全部加進資料卡照片
+async function saveItemProfile(id, team, it) {
+  if (!it || !(it.docs || []).length) return;
+  const ref = profilesCol.doc(id);
+  const snap = await ref.get(), cur = snap.exists ? snap.data() : {};
+  const data = { team, recordId: id, updatedAt: FV.serverTimestamp() };
+  Object.entries(it.profile || {}).forEach(([k, v]) => { if (k[0] !== "_" && v && !cur[k]) data[k] = v; });
+  await ref.set(data, { merge: true });
+  for (const d of it.docs) await ref.collection("photos").add({ team, label: d.label, data: d.stored, createdAt: FV.serverTimestamp() });
+  await recordsCol.doc(id).update({ hasProfile: true });
+}
+// 只拍了證件：先建客戶資料（沒有起保日 → 「未投保車險」），之後拍保單再補
+async function saveDocCustomer(v) {
+  const it = FORM.item;
+  if (!v.clientName) { toast("姓名要填"); return; }
+  const old = FORM.aiMode === "old" && FORM.matched ? FORM.matched : null;
+  $("formSaveBtn").disabled = true;
+  try {
+    let id, team;
+    if (old) {
+      id = old.id; team = old.team || S.team;
+      if (!old.plateNumber && v.plateNumber) await recordsCol.doc(id).update({ plateNumber: v.plateNumber });
+    } else {
+      const ref = recordsCol.doc(); id = ref.id; team = S.team;
+      await ref.set({ clientName: v.clientName, plateNumber: v.plateNumber, vehicleType: v.vehicleType, company: "", startDate: "", expiryDate: "", fee: 0, premium: 0,
+        note: $("fNote").value.trim(), team, hasProfile: true, createdAt: FV.serverTimestamp() });
+    }
+    await saveItemProfile(id, team, it);
+    toast(old ? `證件已存進「${old.clientName || "客戶"}」的資料卡` : "已建立客戶資料，放在「未投保車險」");
+    it.status = "saved";
+    $("formSaveBtn").disabled = false;
+    nextFromQueue();
+  } catch (err) { alert("存檔失敗：" + err.message); $("formSaveBtn").disabled = false; }
+}
 function logAi(it, final) {
   if (!it || !it.parsed || !window.UISwitch) return;
   const p = it.parsed;
@@ -487,7 +551,7 @@ $("photoInput").addEventListener("change", async (e) => {
 // ---------- 建檔時拍繳費單：條碼、QR Code 分開拍，各自辨識、各自重拍；存檔時一起存 ----------
 function renderPayBox() {
   const el = $("fPay"), it = FORM.item;
-  if (FORM.mode !== "ai" || !it) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+  if (FORM.mode !== "ai" || !it || it.kind === "doc") { el.classList.add("hidden"); el.innerHTML = ""; return; }
   const p = it.pay || {}, bar = p.bar, qr = p.qr;
   el.className = "pay-box" + (bar && bar.info && bar.info.ok && qr && qr.url ? " ok" : "");
   let barHtml, qrHtml;
@@ -551,10 +615,10 @@ function needKey() {
   if (apiKey()) return false;
   alert("還沒有 AI 金鑰，請到「選單 › AI 金鑰」設定"); openSettings(); return true;
 }
-$("aiCameraBtn").addEventListener("click", () => { if (!needKey()) { $("camInput").value = ""; $("camInput").click(); } });
-$("aiAlbumBtn").addEventListener("click", () => { if (!needKey()) { $("albumInput").value = ""; $("albumInput").click(); } });
+$("aiCameraBtn").addEventListener("click", () => { if (!needKey()) { POLICY_FOR = null; $("camInput").value = ""; $("camInput").click(); } });
+$("aiAlbumBtn").addEventListener("click", () => { if (!needKey()) { POLICY_FOR = null; $("albumInput").value = ""; $("albumInput").click(); } });
 // 手機按「拍保單建檔」：直接開 iPhone 原生選單（照片圖庫／拍照／選擇檔案），可多選
-$("mobCameraBtn").addEventListener("click", () => { if (!needKey()) { $("albumInput").value = ""; $("albumInput").click(); } });
+$("mobCameraBtn").addEventListener("click", () => { if (!needKey()) { POLICY_FOR = null; $("albumInput").value = ""; $("albumInput").click(); } });
 $("dropZone").addEventListener("click", (e) => { if (e.target === $("dropZone") && !needKey()) { $("albumInput").value = ""; $("albumInput").click(); } });
 $("camInput").addEventListener("change", (e) => addFiles(e.target.files));
 $("albumInput").addEventListener("change", (e) => addFiles(e.target.files));
@@ -566,12 +630,18 @@ document.addEventListener("paste", (e) => {
   const files = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith("image/"));
   if (files.length) { e.preventDefault(); addFiles(files); }
 });
-let qSeq = 0;
+let qSeq = 0, POLICY_FOR = null;
+// 「補車險」：幫這位客戶拍保單，存檔時直接更新這位（不用再比對）
+function addPolicyFor(id) {
+  if (needKey()) return;
+  POLICY_FOR = id; $("albumInput").value = ""; $("albumInput").click();
+}
 function addFiles(fileList) {
   const files = Array.from(fileList || []).filter(f => f.type.startsWith("image/") || !f.type);
   if (!files.length || needKey()) return;
   // 一次選多張＝同一位客戶的多頁保單：第 1 張讀客戶資料，全部一起讀投保內容
-  QUEUE.push({ id: ++qSeq, file: files[0], extraFiles: files.slice(1), status: "wait", thumb: "", stored: "", parsed: null, warn: new Set(), ms: 0 });
+  QUEUE.push({ id: ++qSeq, file: files[0], extraFiles: files.slice(1), status: "wait", thumb: "", stored: "", parsed: null, warn: new Set(), ms: 0, target: POLICY_FOR });
+  POLICY_FOR = null;
   renderQueue();
   // 表單空著就直接打開第一張
   if (!(FORM.mode === "ai" && FORM.item) && !(FORM.dirty && FORM.mode !== "ai")) loadItem(QUEUE.find(q => q.status === "wait" || q.status === "reading" || q.status === "done"));
@@ -595,23 +665,46 @@ async function readItem(it) {
     it.thumb = drawJpeg(img, 240, 0.6);
     renderQueue();
     const key = apiKey();
+    it.docs = it.docs || [];
+    // 一起選的其他張：先分辨是證件還是保單其他頁（證件 → 資料卡；保單頁 → 投保內容）
+    const extraDone = [];
     if (it.extraFiles && it.extraFiles.length) {
       it.extra = it.extra || [];
       for (const f of it.extraFiles) {
-        const page = { stored: drawJpeg(await loadImage(f), 1000, 0.7), coverage: null };
-        it.extra.push(page);
-        geminiCall(key, COVERAGE_PROMPT, page.stored, 700).then(normalizeCoverage).catch(() => ({})).then(c => {
-          page.coverage = c;
-          if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); renderPages(); }
-        });
+        const stored = drawJpeg(await loadImage(f), 1000, 0.7);
+        extraDone.push(geminiCall(key, PROFILE_AI_PROMPT, stored, 600).catch(() => ({})).then(p => {
+          if (isDocType(p && p.docType)) { it.docs.push({ stored, label: DOC_LABEL[p.docType], prof: p }); return; }
+          const page = { stored, coverage: null };
+          it.extra.push(page);
+          geminiCall(key, COVERAGE_PROMPT, page.stored, 700).then(normalizeCoverage).catch(() => ({})).then(c => {
+            page.coverage = c;
+            if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); renderPages(); }
+          });
+          if (FORM.item === it) renderPages();
+        }));
       }
       it.extraFiles = null;
-      if (FORM.item === it) renderPages();
     }
-    geminiCall(key, COVERAGE_PROMPT, it.stored, 700).then(c => { it.coverage = normalizeCoverage(c); if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); } }).catch(() => { it.coverage = {}; });
-    const parsed = await geminiCall(key, POLICY_PROMPT, it.stored, 500, (txt) => { if (FORM.item === it) fillPartial(partialFields(txt)); });
+    const covP = geminiCall(key, COVERAGE_PROMPT, it.stored, 700).then(normalizeCoverage).catch(() => ({}));
+    covP.then(c => { if (it.kind === "doc" || it.mainWasDoc) return; it.coverage = c; if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); } });
+    let parsed = await geminiCall(key, POLICY_PROMPT, it.stored, 500, (txt) => { if (FORM.item === it && !/"docType":"(?!policy)/.test(txt)) fillPartial(partialFields(txt)); });
+    await Promise.all(extraDone);
+    if (isDocType(parsed.docType)) {
+      // 第一張是證件：證件內容存進資料卡；有一起選到保單就改用那張當保單，沒有就只建客戶資料
+      it.mainWasDoc = true;
+      const prof = await geminiCall(key, PROFILE_AI_PROMPT, it.stored, 600).catch(() => ({ docType: parsed.docType }));
+      it.docs.unshift({ stored: it.stored, label: DOC_LABEL[isDocType(prof.docType) ? prof.docType : parsed.docType], prof });
+      const pol = (it.extra || []).shift();
+      if (pol) {
+        it.stored = pol.stored;
+        parsed = await geminiCall(key, POLICY_PROMPT, it.stored, 500);
+        it.coverage = pol.coverage || await geminiCall(key, COVERAGE_PROMPT, it.stored, 700).then(normalizeCoverage).catch(() => ({}));
+      } else { it.kind = "doc"; it.stored = ""; it.coverage = null; it.extra = []; }
+    } else it.coverage = it.coverage || await covP;
+    if (it.docs.length) it.profile = profileFromAi(it.docs.map(d => d.prof), S.team);
+    it.kind = it.kind || "policy";
     it.ms = Math.round(performance.now() - t0);
-    it.parsed = parsed; it.warn = checkPolicy(parsed); it.status = "done";
+    it.parsed = parsed; it.warn = it.kind === "doc" ? new Set() : checkPolicy(parsed); it.status = "done";
     $("aiStat").textContent = `上一張讀完 ${(it.ms / 1000).toFixed(1)} 秒`;
     renderQueue();
     if (FORM.item === it) applyParsed(it);
@@ -627,7 +720,7 @@ function renderQueue() {
   $("aiQueue").classList.toggle("hidden", !q.length);
   $("aiQueue").innerHTML = q.map((x, i) => {
     const st = x.status === "reading" ? '<span class="chip" style="background:rgba(255,255,255,.18)">讀取中…</span>' : x.status === "done" ? `<span class="chip chip-green">讀完 ${(x.ms / 1000).toFixed(1)} 秒</span>` : x.status === "error" ? '<span class="chip chip-red">失敗，點我重試</span>' : '<span class="chip chip-gray">排隊中</span>';
-    return `<div class="qitem ${FORM.item === x ? "active" : ""}" data-q="${x.id}"><div class="${x.status === "reading" ? "scan" : ""}">${x.thumb ? `<img src="${x.thumb}" alt="保單 ${i + 1}">` : '<div style="height:90px;border-radius:6px;background:#cbd5e1"></div>'}</div><div class="row" style="justify-content:space-between"><b>保單 ${i + 1}${(x.extra || []).length + (x.extraFiles || []).length ? `・${1 + (x.extra || []).length + (x.extraFiles || []).length} 頁` : ""}</b>${st}</div></div>`;
+    return `<div class="qitem ${FORM.item === x ? "active" : ""}" data-q="${x.id}"><div class="${x.status === "reading" ? "scan" : ""}">${x.thumb ? `<img src="${x.thumb}" alt="保單 ${i + 1}">` : '<div style="height:90px;border-radius:6px;background:#cbd5e1"></div>'}</div><div class="row" style="justify-content:space-between"><b>${x.kind === "doc" ? "證件" : "保單"} ${i + 1}${(x.extra || []).length + (x.extraFiles || []).length ? `・${1 + (x.extra || []).length + (x.extraFiles || []).length} 頁` : ""}</b>${st}</div></div>`;
   }).join("");
 }
 $("aiQueue").addEventListener("click", (e) => {
@@ -649,7 +742,7 @@ function loadItem(it) {
 function renderItemState() {
   const it = FORM.item; if (!it) return;
   const n = QUEUE.filter(x => x.status !== "saved" && x.status !== "skipped").indexOf(it) + 1;
-  $("formTitle").textContent = it.status === "reading" || it.status === "wait" ? `AI 讀取中…（保單 ${n}）` : it.status === "error" ? `保單 ${n} 讀取失敗` : `確認保單 ${n}`;
+  $("formTitle").textContent = it.status === "reading" || it.status === "wait" ? `AI 讀取中…（第 ${n} 位）` : it.status === "error" ? `第 ${n} 張讀取失敗` : it.kind === "doc" ? `確認客戶資料（證件 ${n}）` : `確認保單 ${n}`;
   if (it.status === "error") { $("formHint").className = "hint warn"; $("formHint").textContent = "讀取失敗：" + (it.error || "") + "。可以直接手動填，或點上方縮圖重試。"; }
 }
 function fillPartial(p) {
@@ -657,7 +750,39 @@ function fillPartial(p) {
     if (v && !FORM.touched.has(k)) setField(k, k === "plateNumber" ? String(v).toUpperCase() : k === "company" ? cleanCompany(v) : v);
   });
 }
+// 拍到的是證件（不是保單）：先建客戶資料，起保日、保費之後補
+function setDocMode(on) {
+  $("entryForm").classList.toggle("doc-mode", on);
+  ["fCompany", "fStart", "fPlate"].forEach(id => { $(id).required = !on; });
+  $("fPlate").closest(".field").querySelector("span").textContent = on ? "車牌（行照上有就會帶入）" : "車牌 *";
+  $("modeSeg").querySelector('[data-mode="old"]').textContent = on ? "已有的客戶" : "舊客戶續保";
+}
+function renderDocs() {
+  const el = $("fDocs"), it = FORM.item;
+  if (FORM.mode !== "ai" || !it || !(it.docs || []).length) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+  const pr = it.profile || {};
+  const rows = [["pIdNo", "身分證／居留證"], ["pBirth", "生日"], ["pGender", "性別"], ["pAddress", "地址"], ["pOwner", "車主"], ["pModel", "廠牌"], ["pMfg", "出廠"], ["pCc", "排氣量"]].filter(([k]) => pr[k]);
+  el.classList.remove("hidden");
+  el.innerHTML = `<div class="dh"><b>證件 ${it.docs.length} 張 → 自動存進「資料卡」</b></div>
+    <div class="dthumbs">${it.docs.map((d, i) => `<figure><img src="${d.stored}" data-dv="${i}" alt="${escHtml(d.label)}"><figcaption>${escHtml(d.label)}</figcaption></figure>`).join("")}</div>
+    ${rows.length ? `<div class="dkv">${rows.map(([k, l]) => `<span>${l}</span><b class="${k === "pIdNo" ? "mono" : ""}">${escHtml(pr[k])}</b>`).join("")}</div>` : ""}
+    <div class="s">${it.kind === "doc" ? "還沒有車險，會放在「未投保車險」分類。之後拍保單，系統會自動對到這位客戶補上。" : "存檔時一起存進這位客戶的資料卡，之後可在資料卡修改。"}</div>`;
+}
+$("fDocs").addEventListener("click", (e) => { const img = e.target.closest("[data-dv]"); if (img && FORM.item) openLightbox(FORM.item.docs.map(d => d.stored), Number(img.dataset.dv)); });
+function applyDocItem(it) {
+  const pr = it.profile || {};
+  const set = (k, v) => { if (v && !FORM.touched.has(k)) setField(k, v); };
+  set("clientName", pr.pName); set("plateNumber", pr.pPlate);
+  if (pr._veh && !FORM.touched.has("vehicleType")) $("fType").value = pr._veh;
+  setDocMode(true); renderDocs(); renderCoverage(); renderPages(); renderPayBox();
+  refreshMatch();
+  const n = QUEUE.filter(x => x.status !== "saved" && x.status !== "skipped").indexOf(it) + 1;
+  $("formTitle").textContent = `確認客戶資料（證件 ${n}）`;
+  $("formSaveBtn").textContent = "建立客戶資料";
+}
 function applyParsed(it) {
+  if (it.kind === "doc") return applyDocItem(it);
+  setDocMode(false); renderDocs();
   const p = it.parsed || {};
   const set = (k, v) => { if (!FORM.touched.has(k)) setField(k, v); };
   set("clientName", (p.clientName || "").trim());
@@ -670,13 +795,13 @@ function applyParsed(it) {
   markWarn(it.warn);
   FORM.coverage = itemCoverage(it) || FORM.coverage; renderCoverage(); renderPages();
   renderItemState(); refreshMatch();
-  if (FORM.aiMode === "old" && FORM.matched) { $("fPlate").value = FORM.matched.plateNumber; }
+  if (FORM.aiMode === "old" && FORM.matched) { if (FORM.matched.plateNumber) $("fPlate").value = FORM.matched.plateNumber; }
   const warnN = it.warn.size;
   $("formTitle").textContent += warnN ? `（${warnN} 個欄位請看一眼）` : "";
 }
 function renderCoverage() {
   const el = $("fCoverage");
-  if (FORM.mode !== "ai") { el.classList.add("hidden"); return; }
+  if (FORM.mode !== "ai" || (FORM.item && FORM.item.kind === "doc")) { el.classList.add("hidden"); return; }
   el.classList.remove("hidden");
   const it = FORM.item, pages = 1 + ((it && it.extra) || []).length;
   if (!FORM.coverage || (it && (it.extra || []).some(x => !x.coverage))) { el.textContent = "投保內容讀取中…"; return; }
@@ -692,7 +817,7 @@ function itemCoverage(it) {
 // 保單一張拍不完：加拍第 2 頁以後（跟繳費單分開）
 function renderPages() {
   const el = $("fPages"), it = FORM.item;
-  if (FORM.mode !== "ai" || !it || !it.stored) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+  if (FORM.mode !== "ai" || !it || !it.stored || it.kind === "doc") { el.classList.add("hidden"); el.innerHTML = ""; return; }
   el.classList.remove("hidden");
   const ex = it.extra || [];
   el.innerHTML = ex.map((x, i) => `<span class="chip"><img src="${x.stored}" alt="保單第 ${i + 2} 頁" data-pv="${i}">保單第 ${i + 2} 頁 ${x.coverage ? "✓" : "讀取中…"}<button type="button" class="x" data-pdel="${i}" aria-label="刪除">✕</button></span>`).join("")

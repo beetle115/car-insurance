@@ -171,7 +171,7 @@ function urgencyGroup(n) {
   return "later";
 }
 function dueLabel(n) {
-  if (n === null) return "沒有日期";
+  if (n === null) return "未投保車險";
   if (n < 0) return `過起保 ${-n} 天`;
   if (n === 0) return "今天起保";
   if (n === 1) return "明天起保";
@@ -415,10 +415,29 @@ function partialFields(text) {
   return out;
 }
 
-const POLICY_PROMPT = '解析此台灣車險保單照片。只輸出JSON：\n{"clientName":"被保險人姓名","plateNumber":"牌照號碼(大寫英數加破折號)","company":"承保公司簡稱(去除產險二字)","vehicleType":"機車 🛵或汽車 🚗","startDate":"任意險保險期間開始日YYYY-MM-DD(民國年+1911，例如民國115年=2026)","endDate":"任意險保險期間到期日YYYY-MM-DD","fee":總保險費純數字(任意險加強制險合計，沒有填0),"hasCompulsory":有強制汽(機)車責任保險填true否則false,"compulsoryStartDate":"強制險保險期間開始日YYYY-MM-DD,沒有填空字串","compulsoryEndDate":"強制險保險期間到期日YYYY-MM-DD,沒有填空字串","unsure":["看不清楚或沒把握的欄位名稱"]}\n注意:startDate/endDate取任意險(車體、第三人責任等)的期間;若只有強制險則填強制險期間。看不到的欄位給空字串，不要猜。';
+const POLICY_PROMPT = '解析此台灣車險保單照片。只輸出JSON：\n{"docType":"照片是車險保單/要保書/續保通知/繳費單填 policy；如果其實是證件：身分證正面 idFront、身分證反面 idBack、居留證 residence、行照 license、駕照 driver、其他證件 other","clientName":"被保險人姓名","plateNumber":"牌照號碼(大寫英數加破折號)","company":"承保公司簡稱(去除產險二字)","vehicleType":"機車 🛵或汽車 🚗","startDate":"任意險保險期間開始日YYYY-MM-DD(民國年+1911，例如民國115年=2026)","endDate":"任意險保險期間到期日YYYY-MM-DD","fee":總保險費純數字(任意險加強制險合計，沒有填0),"hasCompulsory":有強制汽(機)車責任保險填true否則false,"compulsoryStartDate":"強制險保險期間開始日YYYY-MM-DD,沒有填空字串","compulsoryEndDate":"強制險保險期間到期日YYYY-MM-DD,沒有填空字串","unsure":["看不清楚或沒把握的欄位名稱"]}\n注意:startDate/endDate取任意險(車體、第三人責任等)的期間;若只有強制險則填強制險期間。看不到的欄位給空字串，不要猜。';
 const COVERAGE_PROMPT = '這是台灣車險保單照片。只輸出JSON，列出有投保的險種：\n{"body":{"on":有無車體損失險(含車對車碰撞),"type":"甲式/乙式/丙式","amount":"保額"},"tpBodily":{"on":有無第三人責任傷害,"amount":"每人/每事故"},"tpProperty":{"on":有無第三人責任財損,"amount":""},"excess":{"on":有無超額責任,"amount":""},"driver":{"on":有無駕駛人傷害,"amount":""},"rental":{"on":有無代步費用,"amount":""},"passenger":{"on":有無乘客體傷/乘客險,"amount":""},"consolation":{"on":有無慰問金/慰問保險金,"amount":""},"legal":{"on":有無訴訟/律師費用,"amount":""},"tow":{"on":有無道路救援/拖吊,"amount":""},"other":{"on":有無其他附加險,"amount":"險種名稱與保額"}}';
-const PROFILE_AI_PROMPT = '這是台灣的證件照片（身分證正面/背面、居留證、行車執照、駕照或其他）。只輸出JSON，看不到的欄位給空字串，不要猜：\n{"docType":"idFront/idBack/residence/license/other（居留證填 residence）","name":"姓名（含外文姓名）","idNumber":"身分證統一編號或居留證統一證號","birthday":"出生日期，一律民國 YYY/MM/DD（西元年減1911）","gender":"男或女","address":"身分證或居留證上的住址；行照上的地址不要填在這裡","owner":"行照車主","plate":"牌照號碼(大寫英數加破折號)","model":"廠牌與型式","mfgDate":"出廠年月，一律西元 YYYY/MM","cc":"排氣量","issueDate":"發照日期(民國 YYY/MM/DD)","engineNo":"引擎號碼","chassisNo":"車身號碼"}';
-const DOC_LABEL = { idFront: "身分證正面", idBack: "身分證反面", residence: "居留證", license: "行照", other: "證件" };
+const PROFILE_AI_PROMPT = '這是台灣的證件照片（身分證正面/背面、居留證、行車執照、駕照或其他）。只輸出JSON，看不到的欄位給空字串，不要猜：\n{"docType":"idFront/idBack/residence/license/driver/other（居留證填 residence、駕照填 driver；如果其實是車險保單、要保書或繳費單填 policy）","name":"姓名（含外文姓名）","idNumber":"身分證統一編號或居留證統一證號","birthday":"出生日期，一律民國 YYY/MM/DD（西元年減1911）","gender":"男或女","address":"身分證或居留證上的住址；行照上的地址不要填在這裡","owner":"行照車主","plate":"牌照號碼(大寫英數加破折號)","vehicleKind":"行照上的車種：汽車或機車","model":"廠牌與型式","mfgDate":"出廠年月，一律西元 YYYY/MM","cc":"排氣量","issueDate":"發照日期(民國 YYY/MM/DD)","engineNo":"引擎號碼","chassisNo":"車身號碼"}';
+const DOC_LABEL = { idFront: "身分證正面", idBack: "身分證反面", residence: "居留證", license: "行照", driver: "駕照", other: "證件" };
+// 拍保單建檔時，AI 判斷這張是不是個人證件（不是保單）
+function isDocType(t) { return !!t && t !== "policy" && Object.prototype.hasOwnProperty.call(DOC_LABEL, t); }
+// 證件 AI 讀到的內容 → 資料卡欄位（多張證件合併：先讀到的優先，住址不取行照上的）
+function profileFromAi(list, team) {
+  const out = {};
+  const put = (k, v) => { v = String(v || "").trim(); if (v && !out[k]) out[k] = v; };
+  for (const p of list) {
+    if (!p) continue;
+    put("pName", p.name); put("pBirth", fmtBirthFor(team, p.birthday));
+    if (p.docType !== "license") put("pAddress", p.address);
+    if (p.gender && /[男女]/.test(p.gender)) put("pGender", p.gender.includes("男") ? "男" : "女");
+    const idn = String(p.idNumber || "").replace(/\s/g, "").toUpperCase();
+    if (/^[A-Z][0-9A-Z][0-9]{8}$/.test(idn)) put("pIdNo", idn);
+    put("pOwner", p.owner); put("pPlate", String(p.plate || "").toUpperCase()); put("pModel", p.model); put("pMfg", toWesternDate(p.mfgDate, true));
+    put("pCc", p.cc); put("pIssue", p.issueDate); put("pEngine", p.engineNo); put("pChassis", p.chassisNo);
+    if (/汽|機/.test(p.vehicleKind || "")) put("_veh", p.vehicleKind.includes("汽") ? "汽車 🚗" : "機車 🛵");
+  }
+  return out;
+}
 
 // ---------- AI 結果自動檢查：沒把握的欄位標橘色 ----------
 function checkPolicy(p, today) {
