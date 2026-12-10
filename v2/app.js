@@ -375,7 +375,7 @@ $("entryForm").addEventListener("submit", async (e) => {
         const sp = await savePhotos(ref.id, (old && old.team) || S.team, list);
         if (existId) Object.assign(data, sp.fields); else data.photoCount = sp.fields.photoCount;
         if (pay) {
-          const fitted = fitPhotos(list);
+          const fitted = sp.list;
           data.payInfo = { ...pay.info, kinds: pay.kinds.slice(pay.kinds.length - fitted.length), sig: photoSig(fitted), short: "" };
         }
         note = sp.dropped ? "（照片較多，已移除最舊的照片）" : pay ? "，保單和繳費單已保存" : "，保單照片已保存";
@@ -869,7 +869,7 @@ function tabPhotos(body, r) {
       try {
         const sp = await savePhotos(r.id, cur.team || S.team, list);
         await recordsCol.doc(r.id).update(sp.fields);
-        list = fitPhotos(list); toast("照片已儲存"); draw();
+        list = sp.list; toast(sp.dropped ? "照片已儲存（照片較多，已移除最舊的）" : "照片已儲存"); draw();
       } catch (err) { alert("儲存失敗：" + err.message); }
     }
   };

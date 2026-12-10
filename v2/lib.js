@@ -77,11 +77,30 @@ function fitPhotos(list) {
   return out;
 }
 // 先寫照片，再回傳要一起寫進客戶資料的欄位（photoCount，並清掉舊的內嵌照片）
+// 超過上限時先把照片縮小重存（從最大張開始），縮到最小還放不下才移除最舊的
+const SHRINK_STEPS = [[900, 0.62], [800, 0.55], [700, 0.5], [600, 0.45]];
+function photoSize(list) { return JSON.stringify(list).length; }
+async function shrinkPhotos(list) {
+  let out = [...list];
+  for (const [dim, q] of SHRINK_STEPS) {
+    if (photoSize(out) <= PHOTO_DOC_MAX) break;
+    const order = out.map((p, i) => i).sort((a, b) => out[b].length - out[a].length);
+    for (const i of order) {
+      if (photoSize(out) <= PHOTO_DOC_MAX) break;
+      try {
+        const img = new Image(); img.src = out[i]; await img.decode();
+        const smaller = drawJpeg(img, dim, q);
+        if (smaller.length < out[i].length) out[i] = smaller;
+      } catch (e) {}
+    }
+  }
+  return out;
+}
 async function savePhotos(id, team, list) {
-  const fit = fitPhotos(list || []);
+  const fit = fitPhotos(await shrinkPhotos(list || []));
   if (fit.length) await photosCol.doc(id).set({ team, photos: fit, updatedAt: FV.serverTimestamp() });
   else { try { await photosCol.doc(id).delete(); } catch (e) {} }
-  return { fields: { photoCount: fit.length, photos: FV.delete(), photo: FV.delete() }, dropped: (list || []).length - fit.length };
+  return { fields: { photoCount: fit.length, photos: FV.delete(), photo: FV.delete() }, dropped: (list || []).length - fit.length, list: fit };
 }
 async function deletePhotos(id) { try { await photosCol.doc(id).delete(); } catch (e) {} }
 
