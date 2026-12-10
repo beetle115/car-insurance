@@ -18,6 +18,16 @@ function byId(id) { return S.records.find(r => r.id === id); }
 
 // ---------- 疊層（抽屜、彈窗） ----------
 const layers = [];
+// 有面板/彈窗開著時鎖住背景（iPhone Safari 只設 overflow:hidden 鎖不住，要把 body 固定住再還原捲動位置）
+let lockN = 0, lockY = 0;
+function lockScroll() {
+  if (lockN++ > 0) return;
+  lockY = window.scrollY; document.body.style.top = `-${lockY}px`; document.body.classList.add("scroll-lock");
+}
+function unlockScroll() {
+  if (lockN === 0 || --lockN > 0) return;
+  document.body.classList.remove("scroll-lock"); document.body.style.top = ""; window.scrollTo(0, lockY);
+}
 function openLayer(kind, html, onClose) {
   const ov = document.createElement("div"); ov.className = "overlay" + (kind === "modal" ? " modal-ov" : "");
   const el = document.createElement("div"); el.className = kind === "drawer" ? "drawer" : kind === "popover" ? "card popover" : kind === "wide" ? "modal wide" : "modal";
@@ -25,14 +35,14 @@ function openLayer(kind, html, onClose) {
   if (kind === "popover") ov.style.background = "transparent";
   $("layer").append(ov, el);
   const L = { ov, el, onClose };
-  layers.push(L);
+  layers.push(L); lockScroll();
   ov.addEventListener("click", () => closeLayer(L));
   el.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => closeLayer(L)));
   return L;
 }
 function closeLayer(L) {
   const i = layers.indexOf(L); if (i < 0) return;
-  layers.splice(i, 1); L.ov.remove(); L.el.remove(); if (L.onClose) L.onClose();
+  layers.splice(i, 1); L.ov.remove(); L.el.remove(); unlockScroll(); if (L.onClose) L.onClose();
 }
 function closeAll(kind) { [...layers].reverse().forEach(L => { if (!kind || L.el.classList.contains(kind)) closeLayer(L); }); }
 const head = (title, sub) => `<div class="modal-head"><div><h3>${title}</h3>${sub ? `<div class="muted">${sub}</div>` : ""}</div><button type="button" class="x-btn" data-close aria-label="關閉">×</button></div>`;
@@ -300,7 +310,10 @@ $("entryForm").addEventListener("input", (e) => {
   const f = e.target.closest(".field[data-f]"); if (f) { FORM.touched.add(f.dataset.f); f.classList.remove("warn"); }
   if (FORM.mode === "ai" && (e.target.id === "fPlate" || e.target.id === "fName")) refreshMatch();
 });
-function showBuildSheet(on) { $("build").classList.toggle("sheet", on); document.body.style.overflow = on ? "hidden" : ""; }
+function showBuildSheet(on) {
+  const b = $("build"), was = b.classList.contains("sheet"); b.classList.toggle("sheet", on);
+  if (on && !was) lockScroll(); else if (!on && was) unlockScroll();
+}
 $("formCloseBtn").addEventListener("click", () => { showBuildSheet(false); });
 
 function resetForm() {
@@ -1504,8 +1517,8 @@ function openLightbox(list, idx) {
       ${list.length > 1 ? `<div class="thumbs">${list.map((p, k) => `<img src="${p}" data-k="${k}" class="${k === i ? "on" : ""}" alt="">`).join("")}</div>` : ""}
       <div class="row"><button type="button" class="btn2" data-o>看原始大小</button><button type="button" class="btn" data-x>關閉</button></div>`;
   };
-  draw(); document.body.appendChild(el);
-  const close = () => { el.remove(); document.removeEventListener("keydown", key); };
+  draw(); document.body.appendChild(el); lockScroll();
+  const close = () => { el.remove(); unlockScroll(); document.removeEventListener("keydown", key); };
   const key = (e) => { if (e.key === "Escape") close(); if (e.key === "ArrowLeft") { i = (i - 1 + list.length) % list.length; draw(); } if (e.key === "ArrowRight") { i = (i + 1) % list.length; draw(); } };
   document.addEventListener("keydown", key);
   el.addEventListener("click", (e) => {
