@@ -30,7 +30,7 @@ else { try { await photosCol.doc(id).delete(); } catch (e) {} }
 return { fields: { photoCount: fit.length, photos: FVx.delete(), photo: FVx.delete() }, dropped: (list || []).length - fit.length };
 }
 let allRecords = [];
-const TEAM_LABELS = { beetle: "甲霖的客戶", hoang: "阮氏秋恒的客戶", jimmy: "俊諺的客戶", p0911: "東東的客戶", angel: "湘的客戶", yiqi: "翊淇的客戶", diao: "刁哥的客戶", kairou: "凱柔的客戶", qiuqiu: "邱邱的客戶", yumin: "玉敏的客戶", yishao: "奕韶的客戶" };
+const TEAM_LABELS = { beetle: "甲霖的客戶", hoang: "阮氏秋恒的客戶", jimmy: "俊諺的客戶", p0911: "東東的客戶", angel: "湘的客戶", yiqi: "翊淇的客戶", diao: "刁哥的客戶", kairou: "凱柔的客戶", qiuqiu: "邱邱的客戶", yumin: "玉敏的客戶", yishao: "奕韶的客戶", rouyu: "柔鈺的客戶" };
 let currentTeam = "beetle";
 let editTempPhotos = [];
 let editPhotosChanged = false, editPhotosReady = true;

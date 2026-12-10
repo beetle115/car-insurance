@@ -16,7 +16,8 @@ export const TEAM_MEMBERS = {
   kairou: ["rouuu12@gmail.com"],
   qiuqiu: ["jerry19950407@gmail.com"],
   yumin: ["kitty24272003@gmail.com"],
-  yishao: ["yishaohuang@gmail.com"]
+  yishao: ["yishaohuang@gmail.com"],
+  rouyu: ["iam941349@gmail.com"]
 };
 export function teamsOf(email) {
   if (email === OWNER) return Object.keys(TEAM_MEMBERS);
