@@ -419,6 +419,13 @@ input[type=date].inp::-webkit-date-and-time-value { text-align: left; }
 .pay-part.ok { border-color: rgba(5,150,105,.6); }
 .pay-part .pt { font-size: 13px; font-weight: 700; color: var(--soft); }
 
+/* 建檔時加拍保單第 2 頁以後 */
+.pg-more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--soft); }
+.pg-more .lnk { border: 1px solid var(--line2); border-radius: 8px; padding: 5px 10px; color: #a5b4fc; background: transparent; font-size: 13px; cursor: pointer; }
+.pg-more .chip { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line2); border-radius: 8px; padding: 3px 8px; }
+.pg-more .chip img { width: 28px; height: 36px; object-fit: cover; object-position: top; border-radius: 4px; background: #fff; cursor: zoom-in; }
+.pg-more .chip .x { color: #f87171; background: none; border: 0; font-size: 15px; font-weight: 700; padding: 0 2px; cursor: pointer; }
+
 /* ===== iPhone / iPad 安全區與可見高度（2026-12 盤查） =====
    規則：1) 蓋在畫面上的東西都要避開瀏海/狀態列（上）和 Home 條（下）
          2) 高度用 --vh（實際可見高度），不用 100vh（Safari 網址列會吃掉）
