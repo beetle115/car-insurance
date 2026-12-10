@@ -1,5 +1,5 @@
 // 每天早上（台灣時間 9 點左右）由 Vercel Cron 呼叫：依每筆的提醒設定推播
-import { admin, vapid, push, teamsOf, taipeiToday, daysLeft, dueText, isPaid } from "./_shared.js";
+import { admin, vapid, push, teamsOf, loadAccess, taipeiToday, daysLeft, dueText, isPaid } from "./_shared.js";
 
 export default async function handler(req, res) {
   const secret = process.env.CRON_SECRET;
@@ -21,6 +21,7 @@ export default async function handler(req, res) {
 
     await vapid(db);
     const subs = await db.collection("pushSubs").get();
+    const access = await loadAccess(db);
     const cache = {};
     const recordsOf = async (team) => {
       if (!cache[team]) cache[team] = (await db.collection("car_insurances").where("team", "==", team).get()).docs.map(d => ({ id: d.id, ...d.data() }));
@@ -29,7 +30,7 @@ export default async function handler(req, res) {
     let sent = 0, items = 0;
     for (const s of subs.docs) {
       const d = s.data();
-      const allowed = teamsOf(d.email);
+      const allowed = teamsOf(d.email, access);
       const wanted = (Array.isArray(d.teams) && d.teams.length ? d.teams : allowed).filter(t => allowed.includes(t));
       // 提醒時間：每個人在新版「設定」裡統一設定（userPrefs.defaultRemind），沒設就用前 1 天
       const pref = d.uid ? await db.doc(`userPrefs/${d.uid}`).get().catch(() => null) : null;
