@@ -298,7 +298,7 @@ function resetForm() {
   FORM.photos = []; FORM.coverage = null; FORM.dirty = false; FORM.touched = new Set();
   $("entryForm").reset(); setComp({ has: true, aligned: true }); markWarn(null);
   $("formTitle").textContent = "手動輸入"; $("modeSeg").classList.add("hidden"); $("formHint").classList.add("hidden");
-  $("fCoverage").classList.add("hidden"); $("fPhotosWrap").classList.add("hidden");
+  $("fCoverage").classList.add("hidden"); $("fPhotosWrap").classList.add("hidden"); $("fPay").classList.add("hidden"); $("fPay").innerHTML = "";
   $("formCancelBtn").textContent = "清空"; $("formSaveBtn").textContent = isMobile() ? "儲存" : "儲存（Enter）"; $("formSaveBtn").disabled = false;
   renderQueue();
 }
@@ -366,14 +366,24 @@ $("entryForm").addEventListener("submit", async (e) => {
       if (FORM.coverage && coverageCount(FORM.coverage)) { data.coverage = FORM.coverage; data.coverageCount = coverageCount(FORM.coverage); }
       let note = "";
       const ref = existId ? recordsCol.doc(existId) : recordsCol.doc();
-      if (it && it.stored) {
+      let pay = null;
+      if ((it && it.stored) || (it && it.pay && it.pay.stored)) {
         const old = existId ? byId(existId) : null;
-        const sp = await savePhotos(ref.id, (old && old.team) || S.team, (old ? await loadPhotos(old) : []).concat([it.stored]));
+        const oldList = old ? await loadPhotos(old) : [];
+        pay = payForSave(it, oldList.length, !!(it && it.stored));
+        const list = oldList.concat(it && it.stored ? [it.stored] : [], pay ? [pay.photo] : []);
+        const sp = await savePhotos(ref.id, (old && old.team) || S.team, list);
         if (existId) Object.assign(data, sp.fields); else data.photoCount = sp.fields.photoCount;
-        note = sp.dropped ? "（照片較多，已移除最舊的照片）" : "，保單照片已保存";
+        if (pay) {
+          const fitted = fitPhotos(list);
+          data.payInfo = { ...pay.info, kinds: pay.kinds.slice(pay.kinds.length - fitted.length), sig: photoSig(fitted), short: "" };
+        }
+        note = sp.dropped ? "（照片較多，已移除最舊的照片）" : pay ? "，保單和繳費單已保存" : "，保單照片已保存";
       }
       if (existId) { await ref.update({ ...data, renewedAt: FV.serverTimestamp() }); toast("已更新舊客戶" + note); }
       else { await ref.set({ ...data, team: S.team, createdAt: FV.serverTimestamp() }); toast("已建立新客戶" + note); }
+      // 存好後再建短網址（後台要確認這筆客戶存在）
+      if (data.payInfo && data.payInfo.url) makeShortLink(S.user, ref.id, data.payInfo.url).then(sh => ref.update({ "payInfo.short": sh })).catch(() => {});
       logAi(it, v);
       it.status = "saved";
       $("formSaveBtn").disabled = false;
@@ -429,6 +439,53 @@ $("photoInput").addEventListener("change", async (e) => {
   const out = []; for (const f of files) out.push(await compressImage(f, 1000, 0.7));
   photoCb(out); photoCb = null;
 });
+
+// ---------- 建檔時拍繳費單：當場辨識條碼／QR，存檔時一起存 ----------
+function renderPayBox() {
+  const el = $("fPay"), it = FORM.item;
+  if (FORM.mode !== "ai" || !it) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+  const p = it.pay;
+  el.className = "pay-box" + (p && p.info && p.info.ok ? " ok" : "");
+  if (!p) {
+    el.innerHTML = `<b>繳費單</b><div class="s">投保內容沒問題的話，接著拍繳款單：系統會重畫超商條碼、把 QR Code 縮成短網址，存檔時一起存好。</div>
+      <button type="button" class="btn" id="fPayShot">📷 拍繳費單（條碼＋QR Code）</button>`;
+    return;
+  }
+  if (p.busy) { el.innerHTML = `<b>繳費單</b><div class="s">正在辨識條碼和 QR Code…</div>`; return; }
+  const i = p.info, lines = [];
+  if (i.ok) lines.push(`✓ 超商條碼 3 段驗算通過`, `NT$${i.amount.toLocaleString()}${i.deadline ? `・期限 ${fmtMD(i.deadline)}` : ""}`);
+  else lines.push(`⚠️ 超商條碼沒辦法確認（${escHtml(i.reason || "")}），建議重拍清楚一點；不重拍也會附上原照片`);
+  if (i.url) lines.push("🔗 QR Code 已讀到繳費網址（存檔後縮成短網址）");
+  else lines.push("沒讀到 QR Code");
+  el.innerHTML = `<b>繳費單${i.ok ? " ✓" : ""}</b>
+    <div class="pay-res"><img src="${p.barcodeUrl || p.stored}" alt="繳費單" data-pv><div class="s">${lines.join("<br>")}</div></div>
+    <div class="row" style="gap:8px"><button type="button" class="btn2 btn-sm" style="flex:1" id="fPayShot">重拍</button><button type="button" class="btn2 btn-sm" style="flex:1" id="fPayDel">移除</button></div>`;
+}
+$("fPay").addEventListener("click", (e) => {
+  const it = FORM.item; if (!it) return;
+  if (e.target.closest("[data-pv]")) { openLightbox([it.pay.barcodeUrl, it.pay.stored].filter(Boolean), 0); return; }
+  if (e.target.closest("#fPayDel")) { it.pay = null; renderPayBox(); return; }
+  if (!e.target.closest("#fPayShot") || needKey()) return;
+  pickPhotos(async (list) => {
+    const stored = list[0]; if (!stored) return;
+    it.pay = { stored, busy: true }; if (FORM.item === it) renderPayBox();
+    let info, barcodeUrl = "";
+    try {
+      info = await analyzePayment({ id: "" }, [stored], apiKey(), null);   // 還沒存檔，短網址存檔後再建
+      info.short = "";
+      if (info.ok) barcodeUrl = URL.createObjectURL(await storeBarcodeFile(info, "繳費"));
+    } catch (err) { info = { ok: false, reason: err.message || "辨識失敗", kinds: ["payslip"], url: "", short: "", segs: [] }; }
+    it.pay = { stored, info, barcodeUrl };
+    if (FORM.item === it) renderPayBox();
+  });
+});
+// 存檔用：回傳要附加的照片，以及對應最後照片清單的 payInfo
+function payForSave(it, oldCount, hasPolicy) {
+  const p = it && it.pay;
+  if (!p || p.busy || !p.stored) return null;
+  const kind = p.info && p.info.kinds && p.info.kinds[0] === "both" ? "both" : "payslip";
+  return { photo: p.stored, kinds: Array(oldCount).fill("other").concat(hasPolicy ? ["policy"] : [], [kind]), info: p.info };
+}
 
 // ---------- AI 拍照：排隊讀取 ----------
 const QUEUE = [];
@@ -513,7 +570,7 @@ function loadItem(it) {
   resetForm();
   FORM.mode = "ai"; FORM.item = it; FORM.coverage = it.coverage || null;
   $("formCancelBtn").textContent = "略過"; $("formSaveBtn").textContent = isMobile() ? "確認存檔" : "確認存檔（Enter）";
-  renderItemState();
+  renderItemState(); renderPayBox();
   if (it.status === "done") applyParsed(it);
   renderQueue();
   if (isMobile()) showBuildSheet(true);
