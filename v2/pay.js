@@ -122,33 +122,110 @@ async function makeShortLink(user, recordId, url) {
   return `${location.origin}/p/${j.code}`;
 }
 
+// ---------- 直接解條碼線條（ZXing）：比 AI 讀數字準，AI 只當備援 ----------
+let zxReady = null;
+function loadZXing() {
+  if (window.ZXingWASM) return Promise.resolve();
+  if (!zxReady) zxReady = new Promise((res, rej) => {
+    const s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.8/dist/iife/reader/index.js";
+    s.onload = res; s.onerror = () => { zxReady = null; rej(new Error("條碼讀取元件載入失敗")); }; document.head.appendChild(s);
+  });
+  return zxReady;
+}
+async function toImage(src) {
+  if (src instanceof Blob) { const u = URL.createObjectURL(src); try { const img = new Image(); img.src = u; await img.decode(); return img; } finally { setTimeout(() => URL.revokeObjectURL(u), 1000); } }
+  const img = new Image(); img.src = src; await img.decode(); return img;
+}
+function imageDataAt(img, max) {
+  const k = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const ctx = c.getContext("2d", { willReadFrequently: true }); ctx.drawImage(img, 0, 0, c.width, c.height);
+  return ctx.getImageData(0, 0, c.width, c.height);
+}
+// 回傳 [{format, text}]；同一張圖用幾種大小各試一次（太大太小都可能讀不到）
+async function zxScan(src, formats, sizes) {
+  await loadZXing();
+  const img = await toImage(src), seen = new Map();
+  for (const max of sizes || [1000, 1600, 700]) {
+    if (max > Math.max(img.width, img.height) * 1.05 && seen.size) continue;
+    try {
+      const rs = await window.ZXingWASM.readBarcodes(imageDataAt(img, max), { formats, tryHarder: true, maxNumberOfSymbols: 8 });
+      for (const r of rs) if (r.isValid !== false && r.text) seen.set(r.format + ":" + r.text, { format: r.format, text: r.text });
+    } catch (e) {}
+  }
+  return [...seen.values()];
+}
+// 從解出的 Code 39 裡挑出 9／16／15 碼且檢查碼正確的一組
+function pickStoreCodes(codes) {
+  const t = codes.map(c => String(c.text || "").toUpperCase().replace(/[^0-9A-Z]/g, ""));
+  for (const a of t.filter(x => x.length === 9)) for (const b of t.filter(x => x.length === 16)) for (const c of t.filter(x => x.length === 15)) {
+    const v = validateStore({ store1: a, store2: b, store3: c });
+    if (v.ok) return v;
+  }
+  return null;
+}
+// 讀超商條碼：先解線條（原圖、壓縮圖都試），讀不到才請 AI 讀下方印的數字
+async function readStoreBarcode(srcs, apiKey) {
+  let found = [];
+  for (const s of srcs.filter(Boolean)) {
+    try {
+      found = found.concat((await zxScan(s, ["Code39"])));
+      const v = pickStoreCodes(found); if (v) return { ...v, by: "barcode" };
+    } catch (e) {}
+  }
+  const last = srcs.filter(x => typeof x === "string").pop();
+  if (apiKey && last) {
+    try {
+      const a = await geminiCall(apiKey, PAY_PROMPT, last, 400);
+      const v = validateStore(a || {}); if (v.ok) return { ...v, by: "ai" };
+      return { ok: false, segs: v.segs, reason: v.reason };
+    } catch (e) { return { ok: false, segs: [], reason: e.message || "AI 讀取失敗" }; }
+  }
+  return { ok: false, segs: [], reason: found.length ? "條碼讀到了但驗算不符" : "照片上找不到超商條碼" };
+}
+// 讀 QR Code 網址：ZXing → 瀏覽器內建 → jsQR
+async function readQRUrl(srcs) {
+  for (const s of srcs.filter(Boolean)) {
+    try { const q = (await zxScan(s, ["QRCode"])).find(x => /^https?:\/\//i.test(x.text)); if (q) return q.text; } catch (e) {}
+    try { const u = await readQR(s instanceof Blob ? await blobToDataUrl(s) : s); if (/^https?:\/\//i.test(u || "")) return u; } catch (e) {}
+  }
+  return "";
+}
+function blobToDataUrl(b) { return new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(b); }); }
+
 // ---------- 整體流程 ----------
 function photoSig(list) { return list.map(p => p.length).join(","); }
 // 回傳 payInfo：{ sig, kinds:[每張照片類型], ok, segs, amount, deadline, reason, url, short }
 async function analyzePayment(r, photos, apiKey, user) {
   const info = { sig: photoSig(photos), kinds: photos.map(() => "other"), ok: false, segs: [], amount: 0, deadline: "", reason: "", url: "", short: "" };
   if (!photos.length) return info;
-  const ai = apiKey ? photos.map(p => geminiCall(apiKey, PAY_PROMPT, p, 300).catch(() => null)) : photos.map(() => Promise.resolve(null));
-  const qr = photos.map(p => readQR(p).catch(() => ""));
-  const aiRes = await Promise.all(ai);
+  const ai = apiKey ? photos.map(p => geminiCall(apiKey, PAY_PROMPT, p, 400).catch(() => null)) : photos.map(() => Promise.resolve(null));
+  const zx = photos.map(p => zxScan(p, ["Code39", "QRCode"]).catch(() => []));
+  const [aiRes, zxRes] = await Promise.all([Promise.all(ai), Promise.all(zx)]);
   aiRes.forEach((a, i) => { if (a && /^(policy|payslip|both|other)$/.test(a.kind)) info.kinds[i] = a.kind; });
-  // 條碼：從標成繳款單的照片裡找第一組驗算通過的
+  const markSlip = (i) => { info.kinds[i] = info.kinds[i] === "policy" || info.kinds[i] === "both" ? "both" : "payslip"; };
+  // 條碼：先用直接解線條的結果，沒有才用 AI 讀的數字
+  for (let i = 0; i < photos.length && !info.ok; i++) {
+    const v = pickStoreCodes(zxRes[i].filter(x => x.format === "Code39"));
+    if (v) { Object.assign(info, { ok: true, segs: v.segs, amount: v.amount, deadline: v.deadline, reason: "" }); markSlip(i); }
+  }
   let firstFail = "";
-  for (let i = 0; i < photos.length; i++) {
+  for (let i = 0; i < photos.length && !info.ok; i++) {
     const a = aiRes[i]; if (!a || !(a.store1 || a.store2 || a.store3)) continue;
     if (info.kinds[i] === "policy" || info.kinds[i] === "other") info.kinds[i] = "both";
     const v = validateStore(a);
-    if (v.ok) { Object.assign(info, { ok: true, segs: v.segs, amount: v.amount, deadline: v.deadline, reason: "" }); break; }
-    if (!firstFail) firstFail = v.reason;
+    if (v.ok) Object.assign(info, { ok: true, segs: v.segs, amount: v.amount, deadline: v.deadline, reason: "" });
+    else if (!firstFail) firstFail = v.reason;
   }
-  if (!info.ok) info.reason = !apiKey ? "沒有設定 AI 金鑰，無法讀條碼" : (firstFail || "照片上找不到超商條碼");
+  if (!info.ok) info.reason = firstFail || "照片上找不到超商條碼";
   // QR：只收 http(s) 網址
-  const qrRes = await Promise.all(qr);
-  const url = qrRes.find(u => /^https?:\/\//i.test(u || ""));
+  let qi = zxRes.findIndex(l => l.some(x => x.format === "QRCode" && /^https?:\/\//i.test(x.text)));
+  let url = qi >= 0 ? zxRes[qi].find(x => x.format === "QRCode" && /^https?:\/\//i.test(x.text)).text : "";
+  if (!url) for (let i = 0; i < photos.length && !url; i++) { const u = await readQR(photos[i]).catch(() => ""); if (/^https?:\/\//i.test(u || "")) { url = u; qi = i; } }
   if (url) {
     info.url = url;
-    qrRes.forEach((u, i) => { if (u && info.kinds[i] === "other") info.kinds[i] = "payslip"; });
-    try { info.short = await makeShortLink(user, r.id, url); } catch (e) { info.short = ""; }
+    if (info.kinds[qi] === "other") info.kinds[qi] = "payslip";
+    if (user) { try { info.short = await makeShortLink(user, r.id, url); } catch (e) { info.short = ""; } }
   }
   return info;
 }
