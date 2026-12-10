@@ -1,7 +1,7 @@
 // 建立繳費短網址：POST { recordId, url } → { code }，網址為 /p/{code}
 // 只有能看這位客戶的人可以建立；同一筆客戶同一個網址會重用同一個短碼。
 import { randomBytes } from "node:crypto";
-import { admin, verifyUser, teamsOf } from "./_shared.js";
+import { admin, verifyUser, teamsOf, loadAccess } from "./_shared.js";
 
 const ABC = "23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ";
 function newCode(n = 5) { return Array.from(randomBytes(n), b => ABC[b % ABC.length]).join(""); }
@@ -15,7 +15,7 @@ export default async function handler(req, res) {
     const recordId = String(body.recordId || ""), url = String(body.url || "");
     if (!recordId || !/^https?:\/\/[^\s]+$/i.test(url) || url.length > 2000) { res.status(400).json({ error: "網址格式不對" }); return; }
     const rec = await db.collection("car_insurances").doc(recordId).get();
-    if (!rec.exists || !teamsOf(user.email).includes(rec.data().team)) { res.status(403).json({ error: "沒有權限" }); return; }
+    if (!rec.exists || !teamsOf(user.email, await loadAccess(db)).includes(rec.data().team)) { res.status(403).json({ error: "沒有權限" }); return; }
     const col = db.collection("shortLinks");
     const old = await col.where("recordId", "==", recordId).where("url", "==", url).limit(1).get();
     if (!old.empty) { res.status(200).json({ code: old.docs[0].id }); return; }

@@ -25,6 +25,31 @@ const PEOPLE = {
   "briskly0405@gmail.com": "刁哥", "iso900235@gmail.com": "刁哥太太",
   "rouuu12@gmail.com": "凱柔", "jerry19950407@gmail.com": "邱邱", "kitty24272003@gmail.com": "玉敏", "yishaohuang@gmail.com": "奕韶", "iam941349@gmail.com": "柔鈺"
 };
+// 夥伴名單：以 Firestore config/access 為準（老闆在「設定 › 夥伴帳號」自己改）；上面兩份是還沒建名單前的預設值。
+// 名單格式：{ teams: { id: { label, active } }, members: { email: [teamId…] }, names: { email: 名字 } }
+const BUILTIN_MEMBERS = {
+  beetle: ["as41877056@gmail.com"], hoang: ["thuhangnguyen205@gmail.com"], jimmy: ["jimmy7290@gmail.com"],
+  p0911: ["t0911688187@gmail.com"], angel: ["angel21535@gmail.com"], yiqi: ["lawbigma@gmail.com", "as41877056@gmail.com"],
+  diao: ["briskly0405@gmail.com", "iso900235@gmail.com"], kairou: ["rouuu12@gmail.com"], qiuqiu: ["jerry19950407@gmail.com"],
+  yumin: ["kitty24272003@gmail.com"], yishao: ["yishaohuang@gmail.com"], rouyu: ["iam941349@gmail.com"]
+};
+const BUILTIN_LABELS = Object.assign({}, TEAM_LABELS), BUILTIN_PEOPLE = Object.assign({}, PEOPLE);
+function builtinAccess() {
+  const teams = {}, members = {}, names = {};
+  Object.keys(BUILTIN_LABELS).forEach((t, i) => { teams[t] = { label: BUILTIN_LABELS[t], active: true, order: i }; });
+  Object.keys(BUILTIN_MEMBERS).forEach(t => BUILTIN_MEMBERS[t].forEach(e => { (members[e] = members[e] || []).push(t); }));
+  Object.keys(BUILTIN_PEOPLE).forEach(e => { if (e !== OWNER_EMAIL) names[e] = BUILTIN_PEOPLE[e]; });
+  return { teams, members, names };
+}
+// 把名單套進 TEAM_LABELS / PEOPLE（照 order 排）
+function applyAccess(a) {
+  if (!a || !a.teams) return;
+  const ids = Object.keys(a.teams).sort((x, y) => (a.teams[x].order ?? 999) - (a.teams[y].order ?? 999));
+  Object.keys(TEAM_LABELS).forEach(k => delete TEAM_LABELS[k]);
+  ids.forEach(t => { TEAM_LABELS[t] = a.teams[t].label || t; });
+  Object.assign(PEOPLE, a.names || {});
+}
+try { applyAccess(JSON.parse(localStorage.getItem("CAR_ACCESS") || "null")); } catch (e) {}
 const NOTICE_LANG = { hoang: "vi" };
 const DEFAULT_REMIND = [1];            // 預設：起保日前 1 天
 const REMIND_OPTIONS = [[0, "起保當天"], [1, "前 1 天"], [3, "前 3 天"], [7, "前 1 週"], [14, "前 2 週"], [30, "前 1 個月"]];
