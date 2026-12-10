@@ -1326,6 +1326,7 @@ async function openSettings(focus) {
       <div style="flex:1;min-width:0"><div style="font-weight:800">${escHtml(PEOPLE[u.email] || u.displayName || "")}</div><div class="muted" style="font-size:12px;overflow:hidden;text-overflow:ellipsis">${escHtml(u.email)}</div></div><button type="button" class="btn2 btn-sm" id="stLogout">登出</button></div>
     <div>
       ${S.teams.length > 1 ? `<div class="set-row"><span>目前客戶群</span><select class="inp" id="stTeam" style="width:200px">${S.teams.map(t => `<option value="${t}" ${t === S.team ? "selected" : ""}>${TEAM_LABELS[t]}</option>`).join("")}</select></div>` : ""}
+      <div class="set-row"><span>使用教學<div class="muted" style="font-size:12px">80 秒影片＋一步步帶你走</div></span><span class="row"><button type="button" class="btn2 btn-sm" id="stTutVideo">看影片</button><button type="button" class="btn2 btn-sm" id="stTutTour">走一遍導覽</button></span></div>
       <div class="set-row"><span>介面版本</span><span class="row"><button type="button" class="btn btn-sm">新版</button><button type="button" class="btn2 btn-sm" id="stOld">切回舊版</button></span></div>
       <div class="set-row"><span>提醒時間（所有客戶）</span><button type="button" class="btn2 btn-sm" id="stRemind">${remindLabel(defaultRemind())} ›</button></div>
       <div class="set-row" id="stPushRow"><span>手機推播<div class="muted" style="font-size:12px" id="stPushTxt">檢查中…</div></span><span class="row"><button type="button" class="btn2 btn-sm" id="stPushTest">測試</button><button type="button" class="btn btn-sm" id="stPush">開啟推播</button></span></div>
@@ -1339,6 +1340,8 @@ async function openSettings(focus) {
   q("stLogout").addEventListener("click", async () => { if (await confirmBox("登出", "確定要登出嗎？", "登出")) { closeLayer(L); auth.signOut(); } });
   if (q("stTeam")) q("stTeam").addEventListener("change", (e) => switchTeam(e.target.value));
   q("stOld").addEventListener("click", () => { closeLayer(L); openSwitchBack(); });
+  q("stTutVideo").addEventListener("click", () => { closeLayer(L); if (window.openTutorial) window.openTutorial(); });
+  q("stTutTour").addEventListener("click", () => { closeLayer(L); if (window.startTour) window.startTour(); });
   q("stRemind").addEventListener("click", () => openRemind({ list: defaultRemind(), title: "提醒時間", sub: "所有客戶統一", onSave: async (l) => {
     localStorage.setItem("CAR_DEFAULT_REMIND", JSON.stringify(l)); setGlobalRemind(l); render(); q("stRemind").textContent = remindLabel(l) + " ›";
     try { await db.collection("userPrefs").doc(S.user.uid).set({ email: S.user.email, defaultRemind: l, updatedAt: FV.serverTimestamp() }, { merge: true }); } catch (e) {}
