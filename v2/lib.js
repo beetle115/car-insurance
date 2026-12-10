@@ -162,16 +162,17 @@ function recordFee(r) {
 function isCar(r) { return (r.vehicleType || "").includes("汽"); }
 function compState(r) {
   const has = r.hasCompulsory !== undefined ? !!r.hasCompulsory : !r.uncompulsory;
-  const aligned = has ? (r.compulsoryAligned !== undefined ? !!r.compulsoryAligned : true) : false;
+  // 「含強制險」＝強制險是不是在我這裡買的；「切齊」＝強制險日期有沒有跟任意險切齊。兩個各自獨立
+  // 舊資料（沒有 compIndep）在「未含強」時切齊被強制關掉，那個值沒有意義，當作切齊
+  const aligned = r.compulsoryAligned === undefined || (!has && !r.compIndep) ? true : !!r.compulsoryAligned;
   return { has, aligned, compStart: r.compulsoryStartDate || "" };
 }
 function compFields(has, aligned, compStart) {
-  aligned = has && aligned;
-  return { hasCompulsory: has, compulsoryAligned: aligned, compulsoryStartDate: has && !aligned ? (compStart || "") : "", uncompulsory: !(has && aligned) };
+  return { hasCompulsory: !!has, compulsoryAligned: !!aligned, compIndep: true, compulsoryStartDate: !aligned ? (compStart || "") : "", uncompulsory: !(has && aligned) };
 }
 function compFromAi(p) {
   const has = p.hasCompulsory !== undefined ? !!p.hasCompulsory : !p.uncompulsory;
-  if (!has) return { has: false, aligned: false, compStart: "" };
+  if (!has) return { has: false, aligned: true, compStart: "" };   // 保單上沒有強制險：切齊與否讀不到，預設切齊，可自己關
   const cs = cleanDate(p.compulsoryStartDate || ""), ce = cleanDate(p.compulsoryEndDate || "");
   const vs = cleanDate(p.startDate || ""), ve = cleanDate(p.endDate || "");
   let aligned = true;
