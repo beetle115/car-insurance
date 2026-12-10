@@ -19,9 +19,18 @@ export const TEAM_MEMBERS = {
   yishao: ["yishaohuang@gmail.com"],
   rouyu: ["iam941349@gmail.com"]
 };
-export function teamsOf(email) {
-  if (email === OWNER) return Object.keys(TEAM_MEMBERS);
-  return Object.keys(TEAM_MEMBERS).filter(t => TEAM_MEMBERS[t].includes(email));
+// 夥伴名單以 Firestore config/access 為準（老闆在新版「設定 › 夥伴帳號」維護）；還沒建名單時用上面的內建值
+export async function loadAccess(db) {
+  try { const d = await db.doc("config/access").get(); return d.exists ? d.data() : null; } catch (e) { return null; }
+}
+export function teamsOf(email, access) {
+  const e = String(email || "").toLowerCase();
+  if (access && access.teams) {
+    if (e === OWNER) return Object.keys(access.teams);
+    return ((access.members || {})[e] || []).filter(t => access.teams[t] && access.teams[t].active !== false);
+  }
+  if (e === OWNER) return Object.keys(TEAM_MEMBERS);
+  return Object.keys(TEAM_MEMBERS).filter(t => TEAM_MEMBERS[t].includes(e));
 }
 
 export function admin() {

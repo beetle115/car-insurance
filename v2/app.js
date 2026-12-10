@@ -65,11 +65,13 @@ auth.onAuthStateChanged(async (u) => {
   S.isOwner = u.email === OWNER_EMAIL;
   loadSharedKey();
   loadPrefs();
+  const accessP = loadAccess();
   // 先用這台裝置記住的客戶群直接開始讀資料，權限檢查在背景跑完再更正
   let saved = null, known = null;
   try { saved = localStorage.getItem("CAR_TEAM"); known = JSON.parse(localStorage.getItem("CAR_TEAMS_" + u.uid) || "null"); } catch (e) {}
   const fast = Array.isArray(known) && known.includes(saved);
   if (fast) { setTeams(known); switchTeam(saved); }
+  await accessP;
   const teams = await detectTeams();
   if (S.user !== u) return;
   if (!teams.length) { stopSync(); S.records = []; render(); $("loginMsg").textContent = `此帳號（${u.email}）沒有使用權限，請聯絡管理者開通。`; auth.signOut(); return; }
@@ -88,6 +90,15 @@ async function detectTeams() {
   const ok = [];
   await Promise.all(Object.keys(TEAM_LABELS).map(async t => { try { await recordsCol.where("team", "==", t).limit(1).get(); ok.push(t); } catch (e) {} }));
   return Object.keys(TEAM_LABELS).filter(t => ok.includes(t));
+}
+// 夥伴名單（config/access）：老闆第一次登入時，若資料庫還沒有名單，就用程式內建的現有夥伴建一份
+async function loadAccess() {
+  try {
+    const ref = db.doc("config/access"), d = await ref.get();
+    let a = d.exists ? d.data() : null;
+    if (!a && S.isOwner) { a = builtinAccess(); await ref.set(Object.assign({}, a, { updatedAt: FV.serverTimestamp() })); }
+    if (a) { S.access = a; applyAccess(a); try { localStorage.setItem("CAR_ACCESS", JSON.stringify({ teams: a.teams, names: a.names })); } catch (e) {} }
+  } catch (e) { /* 規則還沒開放或沒有權限：沿用內建名單 */ }
 }
 async function loadSharedKey() { try { const d = await db.doc("config/gemini").get(); if (d.exists && d.data().key) S.sharedKey = d.data().key; } catch (e) {} }
 async function loadPrefs() {
@@ -1334,7 +1345,7 @@ async function openSettings(focus) {
       <div class="set-row"><span>推估收入比例</span><span class="row"><input class="inp" type="number" id="stRate" value="${S.rate}" style="width:80px;text-align:center">%</span></div>
       <div class="set-row"><span>AI 金鑰${S.sharedKey ? "（大家共用）" : ""}</span><button type="button" class="btn2 btn-sm" id="stKey">${apiKey() ? "更換金鑰" : "設定金鑰"}</button></div>
       <div class="set-row"><span>資料</span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stImport">匯入</button><button type="button" class="btn2 btn-sm" id="stExport">匯出 CSV</button><button type="button" class="btn2 btn-sm" id="stTrash">垃圾桶${(S.trash || []).length ? `（${S.trash.length}）` : ""}</button><button type="button" class="btn2 btn-sm btn-ghost-red" id="stClear">清除全部</button></span></div>
-      ${S.isOwner ? `<div class="set-row"><span>老闆專用<div class="muted" style="font-size:12px">只有你看得到</div></span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stStats">新舊版使用統計</button><button type="button" class="btn2 btn-sm" id="stMigrate">照片搬家（先備份）</button></span></div>` : ""}
+      ${S.isOwner ? `<div class="set-row"><span>老闆專用<div class="muted" style="font-size:12px">只有你看得到</div></span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stPartners">夥伴帳號</button><button type="button" class="btn2 btn-sm" id="stStats">新舊版使用統計</button><button type="button" class="btn2 btn-sm" id="stMigrate">照片搬家（先備份）</button></span></div>` : ""}
     </div>`);
   const q = (id) => L.el.querySelector("#" + id);
   q("stLogout").addEventListener("click", async () => { if (await confirmBox("登出", "確定要登出嗎？", "登出")) { closeLayer(L); auth.signOut(); } });
@@ -1382,6 +1393,7 @@ async function openSettings(focus) {
     for (let i = 0; i < snap.docs.length; i += 400) { const b = db.batch(); snap.docs.slice(i, i + 400).forEach(d => { if (!d.data().deletedAt) b.update(d.ref, { deletedAt: FV.serverTimestamp(), deletedBy: S.user.email }); }); await b.commit(); }
     toast("已移到垃圾桶");
   });
+  if (q("stPartners")) q("stPartners").addEventListener("click", () => { closeLayer(L); openPartners(); });
   if (q("stStats")) q("stStats").addEventListener("click", () => openStats());
   if (q("stMigrate")) q("stMigrate").addEventListener("click", () => { closeLayer(L); openMigrate(); });
   if (focus === "push") q("stPushRow").scrollIntoView({ block: "center" });
