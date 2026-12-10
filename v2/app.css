@@ -418,3 +418,10 @@ input[type=date].inp::-webkit-date-and-time-value { text-align: left; }
 .pay-part { border-radius: 10px; background: rgba(15,23,42,.5); padding: 10px; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); }
 .pay-part.ok { border-color: rgba(5,150,105,.6); }
 .pay-part .pt { font-size: 13px; font-weight: 700; color: var(--soft); }
+
+/* 建檔時加拍保單第 2 頁以後 */
+.pg-more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--soft); }
+.pg-more .lnk { border: 1px solid var(--line2); border-radius: 8px; padding: 5px 10px; color: #a5b4fc; background: transparent; font-size: 13px; cursor: pointer; }
+.pg-more .chip { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line2); border-radius: 8px; padding: 3px 8px; }
+.pg-more .chip img { width: 28px; height: 36px; object-fit: cover; object-position: top; border-radius: 4px; background: #fff; cursor: zoom-in; }
+.pg-more .chip .x { color: #f87171; background: none; border: 0; font-size: 15px; font-weight: 700; padding: 0 2px; cursor: pointer; }

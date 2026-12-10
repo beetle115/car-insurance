@@ -175,7 +175,7 @@ function recRow(r, today) {
   else if (n === 1) status = "明天起保";
   else status = `剩<span class="num">${n}</span>天`;
   const cs = compState(r);
-  const warn = !cs.has ? '<span class="warn">未含強</span>' : !cs.aligned ? '<span class="warn">強未切齊</span>' : "";
+  const warn = (!cs.has ? '<span class="warn">未含強</span>' : "") + (!cs.aligned ? '<span class="warn">強未切齊</span>' : "");
   const notified = notifiedThisTerm(r) ? `<span class="nt">已通知</span>` : "";
   const ph = photoCountOf(r), cov = r.coverageCount || coverageCount(r.coverage);
   return `<article class="rec" data-id="${r.id}" style="--u:${u}">
@@ -288,12 +288,11 @@ function getForm() {
 }
 function markWarn(set) { document.querySelectorAll("#entryForm .field[data-f]").forEach(el => el.classList.toggle("warn", !!(set && set.has(el.dataset.f)))); }
 function renderComp() {
-  const has = $("fHasComp").checked;
-  $("fAligned").disabled = !has; if (!has) $("fAligned").checked = false;
-  $("fCompWrap").classList.toggle("hidden", !(has && !$("fAligned").checked));
+  $("fAligned").disabled = false;
+  $("fCompWrap").classList.toggle("hidden", $("fAligned").checked);
 }
-function setComp(st) { $("fHasComp").checked = !!st.has; $("fAligned").checked = !!st.has && !!st.aligned; $("fCompStart").value = st.has && !st.aligned ? (st.compStart || "") : ""; renderComp(); }
-$("fHasComp").addEventListener("change", () => { if ($("fHasComp").checked) $("fAligned").checked = true; renderComp(); });
+function setComp(st) { $("fHasComp").checked = !!st.has; $("fAligned").checked = !!st.aligned; $("fCompStart").value = !st.aligned ? (st.compStart || "") : ""; renderComp(); }
+$("fHasComp").addEventListener("change", renderComp);
 $("fAligned").addEventListener("change", renderComp);
 $("fCompStart").addEventListener("change", () => { const cs = $("fCompStart").value, vs = $("fStart").value; if (cs && vs) { $("fAligned").checked = cs === vs; renderComp(); } });
 $("entryForm").addEventListener("input", (e) => {
@@ -378,15 +377,16 @@ $("entryForm").addEventListener("submit", async (e) => {
       let note = "";
       const ref = existId ? recordsCol.doc(existId) : recordsCol.doc();
       let pay = null;
-      if ((it && it.stored) || payForSave(it, 0, false)) {
+      if ((it && it.stored) || payForSave(it, 0, 0)) {
         const old = existId ? byId(existId) : null;
         const oldList = old ? await loadPhotos(old) : [];
-        pay = payForSave(it, oldList.length, !!(it && it.stored));
-        const list = oldList.concat(it && it.stored ? [it.stored] : [], pay ? pay.photos : []);
-        const sp = await savePhotos(ref.id, (old && old.team) || S.team, list);
+        const policy = it && it.stored ? [it.stored].concat((it.extra || []).map(x => x.stored)) : [];
+        pay = payForSave(it, oldList.length, policy.length);
+        const list = oldList.concat(policy, pay ? pay.photos : []);
+        const sp = await savePhotos(ref.id, (old && old.team) || S.team, list, policy.map((p, i) => oldList.length + i));
         if (existId) Object.assign(data, sp.fields); else data.photoCount = sp.fields.photoCount;
         if (pay) {
-          const fitted = fitPhotos(list);
+          const fitted = sp.list;
           data.payInfo = { ...pay.info, kinds: pay.kinds.slice(pay.kinds.length - fitted.length), sig: photoSig(fitted), short: "" };
         }
         note = sp.dropped ? "（照片較多，已移除最舊的照片）" : pay ? "，保單和繳費單已保存" : "，保單照片已保存";
@@ -501,14 +501,14 @@ $("fPay").addEventListener("click", (e) => {
   });
 });
 // 存檔用：要附加的照片（條碼、QR 各一張），以及對應的 payInfo 內容
-function payForSave(it, oldCount, hasPolicy) {
+function payForSave(it, oldCount, policyCount) {
   const p = it && it.pay; if (!p) return null;
   const bar = p.bar && !p.bar.busy ? p.bar : null, qr = p.qr && !p.qr.busy ? p.qr : null;
   const photos = [bar && bar.stored, qr && qr.stored].filter(Boolean);
   if (!photos.length) return null;
   const bi = bar ? bar.info : { ok: false, segs: [], reason: "沒拍條碼" };
   const info = { ok: !!bi.ok, segs: bi.segs || [], amount: bi.amount || 0, deadline: bi.deadline || "", reason: bi.ok ? "" : (bi.reason || ""), url: (qr && qr.url) || "", short: "" };
-  return { photos, kinds: Array(oldCount).fill("other").concat(hasPolicy ? ["policy"] : [], photos.map(() => "payslip")), info };
+  return { photos, kinds: Array(oldCount).fill("other").concat(Array(policyCount || 0).fill("policy"), photos.map(() => "payslip")), info };
 }
 
 // ---------- AI 拍照：排隊讀取 ----------
@@ -537,7 +537,8 @@ let qSeq = 0;
 function addFiles(fileList) {
   const files = Array.from(fileList || []).filter(f => f.type.startsWith("image/") || !f.type);
   if (!files.length || needKey()) return;
-  files.forEach(file => QUEUE.push({ id: ++qSeq, file, status: "wait", thumb: "", stored: "", parsed: null, warn: new Set(), ms: 0 }));
+  // 一次選多張＝同一位客戶的多頁保單：第 1 張讀客戶資料，全部一起讀投保內容
+  QUEUE.push({ id: ++qSeq, file: files[0], extraFiles: files.slice(1), status: "wait", thumb: "", stored: "", parsed: null, warn: new Set(), ms: 0 });
   renderQueue();
   // 表單空著就直接打開第一張
   if (!(FORM.mode === "ai" && FORM.item) && !(FORM.dirty && FORM.mode !== "ai")) loadItem(QUEUE.find(q => q.status === "wait" || q.status === "reading" || q.status === "done"));
@@ -561,7 +562,20 @@ async function readItem(it) {
     it.thumb = drawJpeg(img, 240, 0.6);
     renderQueue();
     const key = apiKey();
-    geminiCall(key, COVERAGE_PROMPT, it.stored, 700).then(c => { it.coverage = normalizeCoverage(c); if (FORM.item === it) { FORM.coverage = it.coverage; renderCoverage(); } }).catch(() => { it.coverage = {}; });
+    if (it.extraFiles && it.extraFiles.length) {
+      it.extra = it.extra || [];
+      for (const f of it.extraFiles) {
+        const page = { stored: drawJpeg(await loadImage(f), 1000, 0.7), coverage: null };
+        it.extra.push(page);
+        geminiCall(key, COVERAGE_PROMPT, page.stored, 700).then(normalizeCoverage).catch(() => ({})).then(c => {
+          page.coverage = c;
+          if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); renderPages(); }
+        });
+      }
+      it.extraFiles = null;
+      if (FORM.item === it) renderPages();
+    }
+    geminiCall(key, COVERAGE_PROMPT, it.stored, 700).then(c => { it.coverage = normalizeCoverage(c); if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); } }).catch(() => { it.coverage = {}; });
     const parsed = await geminiCall(key, POLICY_PROMPT, it.stored, 500, (txt) => { if (FORM.item === it) fillPartial(partialFields(txt)); });
     it.ms = Math.round(performance.now() - t0);
     it.parsed = parsed; it.warn = checkPolicy(parsed); it.status = "done";
@@ -580,7 +594,7 @@ function renderQueue() {
   $("aiQueue").classList.toggle("hidden", !q.length);
   $("aiQueue").innerHTML = q.map((x, i) => {
     const st = x.status === "reading" ? '<span class="chip" style="background:rgba(255,255,255,.18)">讀取中…</span>' : x.status === "done" ? `<span class="chip chip-green">讀完 ${(x.ms / 1000).toFixed(1)} 秒</span>` : x.status === "error" ? '<span class="chip chip-red">失敗，點我重試</span>' : '<span class="chip chip-gray">排隊中</span>';
-    return `<div class="qitem ${FORM.item === x ? "active" : ""}" data-q="${x.id}"><div class="${x.status === "reading" ? "scan" : ""}">${x.thumb ? `<img src="${x.thumb}" alt="保單 ${i + 1}">` : '<div style="height:90px;border-radius:6px;background:#cbd5e1"></div>'}</div><div class="row" style="justify-content:space-between"><b>保單 ${i + 1}</b>${st}</div></div>`;
+    return `<div class="qitem ${FORM.item === x ? "active" : ""}" data-q="${x.id}"><div class="${x.status === "reading" ? "scan" : ""}">${x.thumb ? `<img src="${x.thumb}" alt="保單 ${i + 1}">` : '<div style="height:90px;border-radius:6px;background:#cbd5e1"></div>'}</div><div class="row" style="justify-content:space-between"><b>保單 ${i + 1}${(x.extra || []).length + (x.extraFiles || []).length ? `・${1 + (x.extra || []).length + (x.extraFiles || []).length} 頁` : ""}</b>${st}</div></div>`;
   }).join("");
 }
 $("aiQueue").addEventListener("click", (e) => {
@@ -592,9 +606,9 @@ $("aiQueue").addEventListener("click", (e) => {
 function loadItem(it) {
   if (!it) return;
   resetForm();
-  FORM.mode = "ai"; FORM.item = it; FORM.coverage = it.coverage || null;
+  FORM.mode = "ai"; FORM.item = it; FORM.coverage = itemCoverage(it);
   $("formCancelBtn").textContent = "略過"; $("formSaveBtn").textContent = isMobile() ? "確認存檔" : "確認存檔（Enter）";
-  renderItemState(); renderPayBox();
+  renderItemState(); renderPayBox(); renderPages();
   if (it.status === "done") applyParsed(it);
   renderQueue();
   if (isMobile()) showBuildSheet(true);
@@ -621,7 +635,7 @@ function applyParsed(it) {
   if (!FORM.touched.has("vehicleType")) $("fType").value = String(p.vehicleType || "").includes("汽") ? "汽車 🚗" : "機車 🛵";
   setComp(compFromAi(p));
   markWarn(it.warn);
-  FORM.coverage = it.coverage || FORM.coverage; renderCoverage();
+  FORM.coverage = itemCoverage(it) || FORM.coverage; renderCoverage(); renderPages();
   renderItemState(); refreshMatch();
   if (FORM.aiMode === "old" && FORM.matched) { $("fPlate").value = FORM.matched.plateNumber; }
   const warnN = it.warn.size;
@@ -631,10 +645,46 @@ function renderCoverage() {
   const el = $("fCoverage");
   if (FORM.mode !== "ai") { el.classList.add("hidden"); return; }
   el.classList.remove("hidden");
-  if (!FORM.coverage) { el.textContent = "投保內容讀取中…"; return; }
+  const it = FORM.item, pages = 1 + ((it && it.extra) || []).length;
+  if (!FORM.coverage || (it && (it.extra || []).some(x => !x.coverage))) { el.textContent = "投保內容讀取中…"; return; }
   const chips = coverageChips(FORM.coverage);
-  el.textContent = chips.length ? `投保內容：${chips.length} 項（${chips.join("、")}）` : "投保內容：沒讀到險種，存檔後可在「投保內容」補上";
+  const head = pages > 1 ? `投保內容（${pages} 頁一起讀）` : "投保內容";
+  el.textContent = chips.length ? `${head}：${chips.length} 項（${chips.join("、")}）` : `${head}：沒讀到險種，存檔後可在「投保內容」補上`;
 }
+// 第 1 頁＋加拍的頁面，讀到的投保內容合併
+function itemCoverage(it) {
+  if (!it || !it.coverage) return null;
+  return (it.extra || []).length ? mergeCoverage([it.coverage].concat(it.extra.map(x => x.coverage))) : it.coverage;
+}
+// 保單一張拍不完：加拍第 2 頁以後（跟繳費單分開）
+function renderPages() {
+  const el = $("fPages"), it = FORM.item;
+  if (FORM.mode !== "ai" || !it || !it.stored) { el.classList.add("hidden"); el.innerHTML = ""; return; }
+  el.classList.remove("hidden");
+  const ex = it.extra || [];
+  el.innerHTML = ex.map((x, i) => `<span class="chip"><img src="${x.stored}" alt="保單第 ${i + 2} 頁" data-pv="${i}">保單第 ${i + 2} 頁 ${x.coverage ? "✓" : "讀取中…"}<button type="button" class="x" data-pdel="${i}" aria-label="刪除">✕</button></span>`).join("")
+    + (ex.length ? "" : "保單一張拍不完？")
+    + `<button type="button" class="lnk" data-padd>＋ ${ex.length ? `第 ${ex.length + 2} 頁` : "加拍保單第 2 頁"}</button>`;
+}
+$("fPages").addEventListener("click", (e) => {
+  const it = FORM.item; if (!it) return;
+  it.extra = it.extra || [];
+  const pv = e.target.closest("[data-pv]"); if (pv) { openLightbox(it.extra.map(x => x.stored), Number(pv.dataset.pv)); return; }
+  const del = e.target.closest("[data-pdel]");
+  if (del) { it.extra.splice(Number(del.dataset.pdel), 1); if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); renderPages(); } return; }
+  if (!e.target.closest("[data-padd]") || needKey()) return;
+  pickPhotos((list) => {
+    for (const stored of list) {
+      const page = { stored, coverage: null };
+      it.extra.push(page);
+      geminiCall(apiKey(), COVERAGE_PROMPT, stored, 700).then(normalizeCoverage).catch(() => ({})).then(c => {
+        page.coverage = c;
+        if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); renderPages(); }
+      });
+    }
+    if (FORM.item === it) { renderCoverage(); renderPages(); }
+  });
+});
 function nextFromQueue() {
   const nx = QUEUE.find(x => x.status === "done") || QUEUE.find(x => x.status === "reading" || x.status === "wait");
   if (nx) loadItem(nx); else { resetForm(); showBuildSheet(false); }
@@ -769,6 +819,15 @@ $("profCamInput").addEventListener("change", (e) => PROF && PROF.handle(Array.fr
 $("profAlbumInput").addEventListener("change", (e) => PROF && PROF.handle(Array.from(e.target.files || [])));
 
 // 投保內容：平常只列出有投保的項目；還沒填但有照片時，自動用 AI 讀所有投保內容照片並存起來（可再按「修改」改）
+// 多張照片讀到的投保內容合併成一份
+function mergeCoverage(list) {
+  const out = {};
+  for (const c of list) for (const [k, v] of Object.entries(c || {})) {
+    if (!out[k]) out[k] = { ...v };
+    else { if (!out[k].amount && v.amount) out[k].amount = v.amount; if ("type" in v && !out[k].type && v.type) out[k].type = v.type; }
+  }
+  return out;
+}
 async function readCoverageFromPhotos(r) {
   const key = apiKey(); if (!key) throw new Error("還沒設定 AI 金鑰");
   const photos = await loadPhotos(r); if (!photos.length) throw new Error("沒有照片");
@@ -776,11 +835,7 @@ async function readCoverageFromPhotos(r) {
   const kinds = r.payInfo && r.payInfo.sig === photoSig(photos) ? r.payInfo.kinds : null;
   const use = photos.filter((p, i) => !kinds || kinds[i] === "policy" || kinds[i] === "both");
   const res = await Promise.all((use.length ? use : photos).map(p => geminiCall(key, COVERAGE_PROMPT, p, 700).then(normalizeCoverage).catch(() => ({}))));
-  const out = {};
-  for (const c of res) for (const [k, v] of Object.entries(c)) {
-    if (!out[k]) out[k] = { ...v };
-    else { if (!out[k].amount && v.amount) out[k].amount = v.amount; if ("type" in v && !out[k].type && v.type) out[k].type = v.type; }
-  }
+  const out = mergeCoverage(res);
   const fields = { coverage: out, coverageCount: coverageCount(out), coverageAI: true, coverageReadSig: photoSig(photos), coverageReadAt: FV.serverTimestamp() };
   await recordsCol.doc(r.id).update(fields);
   return fields;
@@ -788,7 +843,7 @@ async function readCoverageFromPhotos(r) {
 function tabCoverage(body, r, opts) {
   opts = opts || {};
   const cov = r.coverage || {}, cs = compState(r), n = coverageCount(cov);
-  const compTxt = !cs.has ? "強制險：未含" : cs.aligned ? "強制險：有（已切齊）" : `強制險：有（未切齊${cs.compStart ? "，" + fmtRocMD(cs.compStart) + " 起保" : ""}）`;
+  const compTxt = `強制險：${cs.has ? "有" : "未含"}（${cs.aligned ? "已切齊" : `未切齊${cs.compStart ? "，" + fmtRocMD(cs.compStart) + " 起保" : ""}`}）`;
   const again = () => { if (DR && DR.id === r.id && DR.tab === "coverage") tabCoverage(body, r, opts.next || {}); };
   body.onclick = null;
   // 自動讀取：沒有投保內容、有照片、這組照片還沒讀過
@@ -880,7 +935,7 @@ function tabPhotos(body, r) {
       try {
         const sp = await savePhotos(r.id, cur.team || S.team, list);
         await recordsCol.doc(r.id).update(sp.fields);
-        list = fitPhotos(list); toast("照片已儲存"); draw();
+        list = sp.list; toast(sp.dropped ? "照片已儲存（照片較多，已移除最舊的）" : "照片已儲存"); draw();
       } catch (err) { alert("儲存失敗：" + err.message); }
     }
   };
