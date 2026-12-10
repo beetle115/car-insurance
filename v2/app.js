@@ -526,7 +526,8 @@ let qSeq = 0;
 function addFiles(fileList) {
   const files = Array.from(fileList || []).filter(f => f.type.startsWith("image/") || !f.type);
   if (!files.length || needKey()) return;
-  files.forEach(file => QUEUE.push({ id: ++qSeq, file, status: "wait", thumb: "", stored: "", parsed: null, warn: new Set(), ms: 0 }));
+  // 一次選多張＝同一位客戶的多頁保單：第 1 張讀客戶資料，全部一起讀投保內容
+  QUEUE.push({ id: ++qSeq, file: files[0], extraFiles: files.slice(1), status: "wait", thumb: "", stored: "", parsed: null, warn: new Set(), ms: 0 });
   renderQueue();
   // 表單空著就直接打開第一張
   if (!(FORM.mode === "ai" && FORM.item) && !(FORM.dirty && FORM.mode !== "ai")) loadItem(QUEUE.find(q => q.status === "wait" || q.status === "reading" || q.status === "done"));
@@ -550,6 +551,19 @@ async function readItem(it) {
     it.thumb = drawJpeg(img, 240, 0.6);
     renderQueue();
     const key = apiKey();
+    if (it.extraFiles && it.extraFiles.length) {
+      it.extra = it.extra || [];
+      for (const f of it.extraFiles) {
+        const page = { stored: drawJpeg(await loadImage(f), 1000, 0.7), coverage: null };
+        it.extra.push(page);
+        geminiCall(key, COVERAGE_PROMPT, page.stored, 700).then(normalizeCoverage).catch(() => ({})).then(c => {
+          page.coverage = c;
+          if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); renderPages(); }
+        });
+      }
+      it.extraFiles = null;
+      if (FORM.item === it) renderPages();
+    }
     geminiCall(key, COVERAGE_PROMPT, it.stored, 700).then(c => { it.coverage = normalizeCoverage(c); if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); } }).catch(() => { it.coverage = {}; });
     const parsed = await geminiCall(key, POLICY_PROMPT, it.stored, 500, (txt) => { if (FORM.item === it) fillPartial(partialFields(txt)); });
     it.ms = Math.round(performance.now() - t0);
@@ -569,7 +583,7 @@ function renderQueue() {
   $("aiQueue").classList.toggle("hidden", !q.length);
   $("aiQueue").innerHTML = q.map((x, i) => {
     const st = x.status === "reading" ? '<span class="chip" style="background:rgba(255,255,255,.18)">讀取中…</span>' : x.status === "done" ? `<span class="chip chip-green">讀完 ${(x.ms / 1000).toFixed(1)} 秒</span>` : x.status === "error" ? '<span class="chip chip-red">失敗，點我重試</span>' : '<span class="chip chip-gray">排隊中</span>';
-    return `<div class="qitem ${FORM.item === x ? "active" : ""}" data-q="${x.id}"><div class="${x.status === "reading" ? "scan" : ""}">${x.thumb ? `<img src="${x.thumb}" alt="保單 ${i + 1}">` : '<div style="height:90px;border-radius:6px;background:#cbd5e1"></div>'}</div><div class="row" style="justify-content:space-between"><b>保單 ${i + 1}</b>${st}</div></div>`;
+    return `<div class="qitem ${FORM.item === x ? "active" : ""}" data-q="${x.id}"><div class="${x.status === "reading" ? "scan" : ""}">${x.thumb ? `<img src="${x.thumb}" alt="保單 ${i + 1}">` : '<div style="height:90px;border-radius:6px;background:#cbd5e1"></div>'}</div><div class="row" style="justify-content:space-between"><b>保單 ${i + 1}${(x.extra || []).length + (x.extraFiles || []).length ? `・${1 + (x.extra || []).length + (x.extraFiles || []).length} 頁` : ""}</b>${st}</div></div>`;
   }).join("");
 }
 $("aiQueue").addEventListener("click", (e) => {
