@@ -13,7 +13,7 @@
 <link rel="icon" href="/v2/icon-192.png">
 <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-<link rel="stylesheet" href="/v2/app.css?v=13">
+<link rel="stylesheet" href="/v2/app.css?v=14">
 </head>
 <body>
 <div class="wrap" id="app">
@@ -26,7 +26,7 @@
   </div>
   <select id="teamSelect" class="team-sel hidden" aria-label="切換客戶群"></select>
   <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input type="search" id="searchInput" placeholder="搜尋車牌、姓名、公司（按 / 快速搜尋）" aria-label="搜尋" autocomplete="off"></label>
+    <input type="search" id="searchInput" placeholder="搜尋車牌、姓名、公司、備註（按 / 快速搜尋）" aria-label="搜尋" autocomplete="off"></label>
   <button type="button" class="icon-btn" id="alertsBtn" aria-label="提醒中心">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>
     <span class="badge hidden" id="alertsBadge">0</span></button>
@@ -68,6 +68,7 @@
       <label class="tog"><input type="checkbox" id="fHasComp" checked><span class="track"></span>含強制險</label>
       <label class="tog"><input type="checkbox" id="fAligned" checked><span class="track"></span>切齊強制險</label>
     </div>
+    <div class="pros-row"><label class="tog"><input type="checkbox" id="fProspect"><span class="track"></span>潛在客戶</label><span class="muted" id="prosHint">還沒給我做、時間到了要追蹤的客人。車牌、起保日可以先空著</span></div>
     <label class="field hidden" id="fCompWrap"><span>強制險起保日（沒切齊才要填）</span><input class="inp" type="date" id="fCompStart"></label>
     <div class="hint info hidden" id="fCoverage"></div>
     <div class="pg-more hidden" id="fPages"></div>
@@ -104,6 +105,7 @@
     <button type="button" class="pill" data-view="month">依月份</button>
     <button type="button" class="pill" data-veh="moto">機車</button>
     <button type="button" class="pill" data-veh="car">汽車</button>
+    <button type="button" class="pill pros-pill" id="prosPill">潛在客戶 <span id="prosN">0</span></button>
     <span style="flex:1"></span>
     <span class="muted desk-only" style="font-size:13px" id="filterNote"></span>
   </div>
@@ -142,7 +144,7 @@
 <script src="/v2/lib.js?v=8"></script>
 <script src="/v2/pay.js?v=5"></script>
 <script src="/ui-switch.js?v=4"></script>
-<script src="/v2/app.js?v=20"></script>
+<script src="/v2/app.js?v=21"></script>
 <script src="/v2/partners.js?v=1"></script>
 <script src="/v2/tour.js?v=3"></script>
 </body>

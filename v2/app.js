@@ -136,7 +136,8 @@ function filtered() {
   const q = S.search.trim().toLowerCase();
   const today = todayIso();
   return S.records.filter(r => {
-    if (q && ![r.clientName, r.plateNumber, r.company, normPlate(r.plateNumber)].some(v => (v || "").toLowerCase().includes(q))) return false;
+    if (q && ![r.clientName, r.plateNumber, r.company, normPlate(r.plateNumber), r.note].some(v => (v || "").toLowerCase().includes(q))) return false;
+    if (S.pros && !r.prospect) return false;
     if (S.veh === "car" && !isCar(r)) return false;
     if (S.veh === "moto" && isCar(r)) return false;
     if (S.tile) {
@@ -158,7 +159,7 @@ function render() {
   const tr = $("uTrack").children, rest = Math.max(all.length - ov - mo, 0), tot = Math.max(all.length, 1);
   [ov, wk, Math.max(mo - wk, 0), rest].forEach((v, i) => { tr[i].style.flexGrow = v / tot; tr[i].style.display = v ? "" : "none"; });
   $("kTotal").textContent = all.length; $("kRate").textContent = S.rate;
-  $("kIncome").textContent = "NT$ " + Math.round(all.reduce((t, r) => t + recordFee(r), 0) * S.rate / 100).toLocaleString();
+  $("kIncome").textContent = "NT$ " + Math.round(all.reduce((t, r) => t + (r.prospect ? 0 : recordFee(r)), 0) * S.rate / 100).toLocaleString();
   const d = new Date();
   $("todayDate").textContent = `${d.getMonth() + 1} 月 ${d.getDate()} 日 星期${"日一二三四五六"[d.getDay()]}`;
   $("todayLine").innerHTML = `今天要處理<span class="num">${ov + wk}</span>件`;
@@ -167,6 +168,7 @@ function render() {
   document.querySelectorAll(".tile[data-filter]").forEach(t => t.classList.toggle("on", t.dataset.filter === S.tile));
   document.querySelectorAll("[data-view]").forEach(b => b.classList.toggle("on", b.dataset.view === S.view));
   document.querySelectorAll("[data-veh]").forEach(b => b.classList.toggle("on", b.dataset.veh === S.veh));
+  $("prosPill").classList.toggle("on", !!S.pros); $("prosN").textContent = all.filter(r => r.prospect).length;
   $("filterNote").textContent = S.tile ? "已篩選（再點一次數字卡取消）" : `共 ${all.length} 筆`;
   renderList(); renderSortHint();
 }
@@ -181,7 +183,7 @@ function recRowNoPolicy(r) {
   const more = `<button type="button" class="a-x" data-act="edit">編輯</button>${canMove() ? '<button type="button" class="a-x" data-act="move">移到誰的客戶</button>' : ""}<button type="button" class="a-x a-del" data-act="delete">刪除</button>
       <button type="button" class="a-more" data-act="more" aria-label="更多"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>`;
   return `<article class="rec nopol" data-id="${r.id}" style="--u:var(--calm)">
-    <div class="r1"><span class="name">${escHtml(r.clientName || "（無姓名）")}</span>${r.plateNumber ? `<span class="plate">${escHtml(r.plateNumber)}</span>` : ""}<span class="status">未投保</span></div>
+    <div class="r1"><span class="name">${escHtml(r.clientName || "（無姓名）")}</span>${r.plateNumber ? `<span class="plate">${escHtml(r.plateNumber)}</span>` : ""}${r.prospect ? '<span class="pros">潛在客戶</span>' : ""}<span class="status">未投保</span></div>
     <div class="r2"><span>${r.plateNumber ? (isCar(r) ? "汽車" : "機車") : "還沒有車牌"}</span><span>${r.hasProfile ? "資料卡已建" : "資料卡未填"}</span></div>
     <div class="acts">
       <button type="button" class="a-notice" data-act="addPolicy">${ICON.cam}補車險</button>
@@ -189,6 +191,8 @@ function recRowNoPolicy(r) {
       ${more}
     </div></article>`;
 }
+// 搜尋命中備註（例如實際騎車的人）時，才在第二行帶出那段備註
+function noteHit(r) { const q = S.search.trim().toLowerCase(); return q && r.note && r.note.toLowerCase().includes(q) && ![r.clientName, r.plateNumber, r.company].some(v => (v || "").toLowerCase().includes(q)) ? `<span class="note-hit">${escHtml(r.note)}</span>` : ""; }
 function recRow(r, today) {
   if (!dueDate(r)) return recRowNoPolicy(r);
   const n = daysLeft(r, today), due = dueDate(r), paid = isPaid(r);
@@ -205,8 +209,8 @@ function recRow(r, today) {
   const notified = notifiedThisTerm(r) ? `<span class="nt">已通知</span>` : "";
   const ph = photoCountOf(r), cov = r.coverageCount || coverageCount(r.coverage);
   return `<article class="rec" data-id="${r.id}" style="--u:${u}">
-    <div class="r1"><span class="name">${escHtml(r.clientName || "（無姓名）")}</span>${r.plateNumber ? `<span class="plate">${escHtml(r.plateNumber)}</span>` : ""}${warn}<span class="status">${status}</span></div>
-    <div class="r2"><span>${isCar(r) ? "汽車" : "機車"}</span><span>${escHtml(r.company || "-")}</span><span>起保 <span class="d">${fmtYMD(due) || "—"}</span></span>${notified}</div>
+    <div class="r1"><span class="name">${escHtml(r.clientName || "（無姓名）")}</span>${r.plateNumber ? `<span class="plate">${escHtml(r.plateNumber)}</span>` : ""}${r.prospect ? '<span class="pros">潛在客戶</span>' : ""}${warn}<span class="status">${status}</span></div>
+    <div class="r2"><span>${isCar(r) ? "汽車" : "機車"}</span><span>${escHtml(r.company || "-")}</span><span>起保 <span class="d">${fmtYMD(due) || "—"}</span></span>${cs.has && !cs.aligned && cs.compStart ? `<span class="comp-d">強制起保 <span class="d">${fmtYMD(cs.compStart)}</span></span>` : ""}${notified}${noteHit(r)}</div>
     <div class="acts">
       <button type="button" class="a-notice" data-act="notice">${ICON.msg}通知</button>
       <button type="button" data-act="photos">${ICON.cam}照片${ph ? ` <span class="c">${ph}</span>` : ""}</button>
@@ -270,7 +274,7 @@ function renderList() {
     groups.lost.sort((a, b) => daysLeft(b, today) - daysLeft(a, today));
     order.forEach(([k, label]) => {
       const g = groups[k]; if (!g.length) return;
-      const open = S.openGroups.has(k) || !!S.search || !!S.tile;
+      const open = S.openGroups.has(k) || !!S.search || !!S.tile || !!S.pros;
       const limit = k === "later" && !S.search ? 30 : Infinity;
       html += `<div class="grp-title ${k}"><span>${label} · ${g.length} 件</span><button type="button" class="grp-toggle" data-grp="${k}">${open ? "收合" : "展開"}</button></div>`;
       if (open) {
@@ -320,6 +324,7 @@ $("list").addEventListener("click", (e) => {
 document.querySelectorAll(".tile[data-filter]").forEach(t => t.addEventListener("click", () => { S.tile = S.tile === t.dataset.filter ? "" : t.dataset.filter; S.view = "urgency"; render(); }));
 document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => { S.view = b.dataset.view; render(); }));
 document.querySelectorAll("[data-veh]").forEach(b => b.addEventListener("click", () => { S.veh = S.veh === b.dataset.veh ? "" : b.dataset.veh; render(); }));
+$("prosPill").addEventListener("click", () => { S.pros = !S.pros; render(); });
 $("searchInput").addEventListener("input", (e) => { S.search = e.target.value; renderList(); });
 document.addEventListener("keydown", (e) => {
   const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "");
@@ -343,6 +348,8 @@ function renderComp() {
   $("fCompWrap").classList.toggle("hidden", $("fAligned").checked);
 }
 function setComp(st) { $("fHasComp").checked = !!st.has; $("fAligned").checked = !!st.aligned; $("fCompStart").value = !st.aligned ? (st.compStart || "") : ""; renderComp(); }
+function renderPros() { const on = $("fProspect").checked; $("prosHint").classList.toggle("hidden", !on); $("fStart").required = !on; $("fPlate").required = !on; $("fCompany").required = !on; }
+$("fProspect").addEventListener("change", renderPros);
 $("fHasComp").addEventListener("change", renderComp);
 $("fAligned").addEventListener("change", renderComp);
 $("fCompStart").addEventListener("change", () => { const cs = $("fCompStart").value, vs = $("fStart").value; if (cs && vs) { $("fAligned").checked = cs === vs; renderComp(); } });
@@ -360,7 +367,7 @@ $("formCloseBtn").addEventListener("click", () => { showBuildSheet(false); });
 function resetForm() {
   FORM.mode = "manual"; FORM.editId = null; FORM.item = null; FORM.matched = null; FORM.aiMode = "new"; FORM.locked = false;
   FORM.photos = []; FORM.coverage = null; FORM.dirty = false; FORM.touched = new Set();
-  $("entryForm").reset(); setComp({ has: true, aligned: true }); markWarn(null);
+  $("entryForm").reset(); setComp({ has: true, aligned: true }); renderPros(); markWarn(null);
   $("formTitle").textContent = "手動輸入"; $("modeSeg").classList.add("hidden"); $("formHint").classList.add("hidden");
   setDocMode(false); $("fDocs").classList.add("hidden"); $("fDocs").innerHTML = "";
   $("fCoverage").classList.add("hidden"); $("fPhotosWrap").classList.add("hidden"); $("fPay").classList.add("hidden"); $("fPay").innerHTML = "";
@@ -416,8 +423,9 @@ $("entryForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const v = getForm();
   if (FORM.mode === "ai" && FORM.item && FORM.item.kind === "doc") return saveDocCustomer(v);
-  if (!v.clientName || !v.plateNumber || !v.startDate) { toast("姓名、車牌、起保日要填"); return; }
-  const data = { ...v, expiryDate: v.startDate, premium: v.fee, ...compFields($("fHasComp").checked, $("fAligned").checked, $("fCompStart").value), note: $("fNote").value.trim() };
+  const pros = $("fProspect").checked;
+  if (!v.clientName || (!pros && (!v.plateNumber || !v.startDate))) { toast(pros ? "姓名要填" : "姓名、車牌、起保日要填"); return; }
+  const data = { ...v, expiryDate: v.startDate, premium: v.fee, ...compFields($("fHasComp").checked, $("fAligned").checked, $("fCompStart").value), note: $("fNote").value.trim(), prospect: pros };
   $("formSaveBtn").disabled = true;
   try {
     if (FORM.mode === "edit") {
@@ -522,7 +530,7 @@ function editRecord(id) {
   FORM.mode = "edit"; FORM.editId = id; FORM.photos = []; FORM.photosChanged = false;
   setField("clientName", r.clientName); setField("plateNumber", r.plateNumber); setField("company", r.company);
   setField("startDate", r.startDate || r.expiryDate); setField("fee", recordFee(r) || ""); $("fType").value = isCar(r) ? "汽車 🚗" : "機車 🛵";
-  setComp(compState(r)); $("fNote").value = r.note || r.coverageDetails || "";
+  setComp(compState(r)); $("fNote").value = r.note || r.coverageDetails || ""; $("fProspect").checked = !!r.prospect; renderPros();
   $("formTitle").textContent = `編輯：${r.clientName || ""}`; $("formCancelBtn").textContent = "取消"; $("formSaveBtn").textContent = "更新儲存";
   $("fPhotosWrap").classList.remove("hidden");
   if (photoCountOf(r)) $("fPhotos").innerHTML = '<span class="muted" style="font-size:12px">照片載入中…</span>'; else renderFormPhotos();

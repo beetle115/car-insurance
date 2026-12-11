@@ -491,3 +491,12 @@ body.scroll-lock { position: fixed; left: 0; right: 0; overflow: hidden; }
 .doc-box .dkv b { font-weight: 600; word-break: break-all; }
 .doc-box .s { font-size: 12px; color: var(--soft); line-height: 1.6; }
 .rec.nopol .status { color: var(--soft); }
+
+/* 潛在客戶 */
+.rec .pros { font-size: 12px; font-weight: 700; color: #c4b5fd; background: rgba(139,92,246,.16); border: 1px solid rgba(167,139,250,.45); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.rec .comp-d { color: var(--amber); }
+.pros-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 0; }
+.pros-row .muted { font-size: 12px; }
+.list-bar .pill.pros-pill.on { color: #c4b5fd; border-bottom-color: #a78bfa; }
+.list-bar .pill.pros-pill span { font-size: 12px; opacity: .8; }
+.rec .note-hit { color: #c4b5fd; }
