@@ -568,7 +568,7 @@ function renderPayBox() {
   else {
     const i = bar.info;
     barHtml = `<div class="pay-res"><img src="${bar.barcodeUrl || bar.stored}" alt="超商條碼" data-pv="bar"><div class="s">${i.ok
-      ? `✓ 3 段條碼驗算通過<br>NT$${i.amount.toLocaleString()}${i.deadline ? `・期限 ${fmtMD(i.deadline)}` : ""}`
+      ? `✓ 3 段條碼驗算通過<br>NT$${i.amount.toLocaleString()}${i.deadline ? `・期限 ${fmtMD(i.deadline)}` : ""}${i.plan ? `<br>已用「原投保組合」${(i.others || []).length ? `（建議組合 NT$${i.others.map(n => n.toLocaleString()).join("／")} 沒用）` : ""}` : ""}`
       : `⚠️ 條碼沒辦法確認（${escHtml(i.reason || "")}），請靠近一點、對準 3 條條碼重拍`}</div></div>
       <div class="row" style="gap:8px"><button type="button" class="btn2 btn-sm" style="flex:1" data-shot="bar">重拍條碼</button><button type="button" class="btn2 btn-sm" style="flex:1" data-del="bar">移除</button></div>`;
   }
