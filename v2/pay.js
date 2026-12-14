@@ -218,10 +218,11 @@ async function readQRUrl(srcs) {
 function blobToDataUrl(b) { return new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(b); }); }
 
 // ---------- 整體流程 ----------
+const PAY_RULE = 2;   // 2：有兩組條碼時用原投保組合
 function photoSig(list) { return list.map(p => p.length).join(","); }
 // 回傳 payInfo：{ sig, kinds:[每張照片類型], ok, segs, amount, deadline, reason, url, short }
 async function analyzePayment(r, photos, apiKey, user) {
-  const info = { sig: photoSig(photos), kinds: photos.map(() => "other"), ok: false, segs: [], amount: 0, deadline: "", reason: "", url: "", short: "" };
+  const info = { sig: photoSig(photos), rule: PAY_RULE, kinds: photos.map(() => "other"), ok: false, segs: [], amount: 0, deadline: "", reason: "", url: "", short: "" };
   if (!photos.length) return info;
   const ai = apiKey ? photos.map(p => geminiCall(apiKey, PAY_PROMPT, p, 400).catch(() => null)) : photos.map(() => Promise.resolve(null));
   const zx = photos.map(p => zxScan(p, ["Code39", "QRCode"]).catch(() => []));

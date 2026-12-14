@@ -612,7 +612,7 @@ function payForSave(it, oldCount, policyCount) {
   const photos = [bar && bar.stored, qr && qr.stored].filter(Boolean);
   if (!photos.length) return null;
   const bi = bar ? bar.info : { ok: false, segs: [], reason: "沒拍條碼" };
-  const info = { ok: !!bi.ok, segs: bi.segs || [], amount: bi.amount || 0, deadline: bi.deadline || "", reason: bi.ok ? "" : (bi.reason || ""), url: (qr && qr.url) || "", short: "" };
+  const info = { rule: PAY_RULE, plan: bi.plan || "", ok: !!bi.ok, segs: bi.segs || [], amount: bi.amount || 0, deadline: bi.deadline || "", reason: bi.ok ? "" : (bi.reason || ""), url: (qr && qr.url) || "", short: "" };
   return { photos, kinds: Array(oldCount).fill("other").concat(Array(policyCount || 0).fill("policy"), photos.map(() => "payslip")), info };
 }
 
@@ -1220,7 +1220,9 @@ function openNotice(id) {
     try {
       const photos = await loadPhotos(r);
       const key = apiKey();
-      info = r.payInfo && r.payInfo.sig === photoSig(photos) ? r.payInfo : await analyzePayment(r, photos, key, S.user);
+      // 新光繳費單有「建議／原投保」兩組條碼：舊規則讀過的重讀一次，改用原投保組合
+      const stale = /新光/.test(r.company || "") && r.payInfo && r.payInfo.rule !== PAY_RULE && key;
+      info = r.payInfo && r.payInfo.sig === photoSig(photos) && !stale ? r.payInfo : await analyzePayment(r, photos, key, S.user);
       if (key && info !== r.payInfo) recordsCol.doc(id).update({ payInfo: info }).catch(() => {});
       const files = await Promise.all(photos.map(async (src, i) => { const b = await (await fetch(src)).blob(); return new File([b], `${name}-${i + 1}.jpg`, { type: b.type || "image/jpeg" }); }));
       const LABEL = { policy: "投保內容", payslip: "繳款單", both: "投保內容", other: "其他照片" };
