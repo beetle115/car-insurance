@@ -528,3 +528,6 @@ body.scroll-lock { position: fixed; left: 0; right: 0; overflow: hidden; }
 .rec .r2 .vic { display: inline-flex; align-items: center; color: var(--soft); margin-right: -2px; }
 .rec .r2 .cob { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 5px; color: #fff; font-size: 11.5px; font-weight: 800; line-height: 1; flex: none; }
 .rec .r2 { align-items: center; }
+/* 頂列：日期跟「今天要處理 X 件」同一排，日期在右邊 */
+.today-box { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: nowrap; }
+.today-box .today-date { order: 2; white-space: nowrap; }
