@@ -8,7 +8,7 @@
 const PAY_PROMPT = `這是台灣汽車保險的照片。請判斷照片類型並只回 JSON：
 {"kind":"policy|payslip|both|other","store1":"","store2":"","store3":"","amount":0,"deadline":""}
 - kind：policy=要保書／續保通知書／投保內容；payslip=繳款單（有「超商」代收三段條碼）；both=同一張同時有投保內容和超商條碼；other=其他（行照、證件等）。
-- 如果有超商代收三段條碼（通常在「超商／便利商店 繳款區」，由上到下三條），把每條條碼「正下方印的文字」逐字照抄到 store1、store2、store3：只要英文大寫和數字，不要空白或符號。不要抄銀行、郵局、ATM 區的條碼。
+- 如果有超商代收三段條碼（通常在「超商／便利商店 繳款區」，由上到下三條），把每條條碼「正下方印的文字」逐字照抄到 store1、store2、store3：只要英文大寫和數字，不要空白或符號。不要抄銀行、郵局、ATM 區的條碼。如果有兩組以上的超商條碼（例如「建議投保組合」和「原投保組合」），只抄「原投保組合」（原方案）那一組，amount 也填那一組的金額。
 - amount：繳款金額（數字），deadline：最後繳款期限，西元 YYYY-MM-DD。沒有就留空。`;
 
 // ---------- 超商三段條碼檢查碼 ----------
@@ -150,19 +150,37 @@ async function zxScan(src, formats, sizes) {
     if (max > Math.max(img.width, img.height) * 1.05 && seen.size) continue;
     try {
       const rs = await window.ZXingWASM.readBarcodes(imageDataAt(img, max), { formats, tryHarder: true, maxNumberOfSymbols: 8 });
-      for (const r of rs) if (r.isValid !== false && r.text) seen.set(r.format + ":" + r.text, { format: r.format, text: r.text });
+      for (const r of rs) if (r.isValid !== false && r.text) {
+        const p = r.position || {}, xs = ["topLeft", "topRight", "bottomLeft", "bottomRight"].map(k => p[k] && p[k].x).filter(v => typeof v === "number");
+        // x：條碼中心在畫面左右的位置（0～1），有兩組條碼時用來分左右
+        seen.set(r.format + ":" + r.text, { format: r.format, text: r.text, x: xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length / max : 0.5 });
+      }
     } catch (e) {}
   }
   return [...seen.values()];
 }
-// 從解出的 Code 39 裡挑出 9／16／15 碼且檢查碼正確的一組
-function pickStoreCodes(codes) {
-  const t = codes.map(c => String(c.text || "").toUpperCase().replace(/[^0-9A-Z]/g, ""));
-  for (const a of t.filter(x => x.length === 9)) for (const b of t.filter(x => x.length === 16)) for (const c of t.filter(x => x.length === 15)) {
-    const v = validateStore({ store1: a, store2: b, store3: c });
-    if (v.ok) return v;
+// 從解出的 Code 39 裡找出所有 9／16／15 碼且檢查碼正確的組合（同一張可能有「建議」「原投保」兩組）
+function storeCandidates(codes) {
+  const t = codes.map(c => ({ s: String(c.text || "").toUpperCase().replace(/[^0-9A-Z]/g, ""), x: typeof c.x === "number" ? c.x : 0.5 }));
+  const out = [];
+  for (const a of t.filter(x => x.s.length === 9)) for (const b of t.filter(x => x.s.length === 16)) for (const c of t.filter(x => x.s.length === 15)) {
+    const v = validateStore({ store1: a.s, store2: b.s, store3: c.s });
+    if (v.ok && !out.some(o => o.segs.join() === v.segs.join())) out.push({ ...v, x: (b.x + c.x) / 2 });
   }
-  return null;
+  return out;
+}
+function pickStoreCodes(codes) { const c = storeCandidates(codes); return c.length ? c[0] : null; }
+const ORIG_PROMPT = `這是台灣產險繳費單，上面有兩組以上超商繳費條碼（例如「建議投保組合」和「原投保組合」）。請找出「原投保組合」（原方案、原條件續保）的繳費金額，只回 JSON：{"amount":0}。找不到原投保組合就回 0。`;
+// 有好幾組時用「原投保組合」那組：先問 AI 原投保組合的金額；問不到就用右邊那組（新光的版面原投保在右邊）
+async function chooseOriginal(cands, src, apiKey) {
+  if (apiKey && typeof src === "string") {
+    try {
+      const a = await geminiCall(apiKey, ORIG_PROMPT, src, 100);
+      const hit = cands.find(c => c.amount === Number(a && a.amount));
+      if (hit) return { ...hit, plan: "原投保組合" };
+    } catch (e) {}
+  }
+  return { ...cands.slice().sort((p, q) => q.x - p.x)[0], plan: "原投保組合（右邊那組）" };
 }
 // 讀超商條碼：先解線條（原圖、壓縮圖都試），讀不到才請 AI 讀下方印的數字
 async function readStoreBarcode(srcs, apiKey) {
@@ -170,7 +188,13 @@ async function readStoreBarcode(srcs, apiKey) {
   for (const s of srcs.filter(Boolean)) {
     try {
       found = found.concat((await zxScan(s, ["Code39"])));
-      const v = pickStoreCodes(found); if (v) return { ...v, by: "barcode" };
+      const cands = storeCandidates(found);
+      if (cands.length > 1) {
+        const pick = await chooseOriginal(cands, srcs.filter(x => typeof x === "string").pop(), apiKey);
+        const { x, ...v } = pick;
+        return { ...v, by: "barcode", others: cands.filter(c => c !== pick && c.segs.join() !== pick.segs.join()).map(c => c.amount) };
+      }
+      if (cands.length) { const { x, ...v } = cands[0]; return { ...v, by: "barcode" }; }
     } catch (e) {}
   }
   const last = srcs.filter(x => typeof x === "string").pop();
@@ -194,10 +218,11 @@ async function readQRUrl(srcs) {
 function blobToDataUrl(b) { return new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(b); }); }
 
 // ---------- 整體流程 ----------
+const PAY_RULE = 2;   // 2：有兩組條碼時用原投保組合
 function photoSig(list) { return list.map(p => p.length).join(","); }
 // 回傳 payInfo：{ sig, kinds:[每張照片類型], ok, segs, amount, deadline, reason, url, short }
 async function analyzePayment(r, photos, apiKey, user) {
-  const info = { sig: photoSig(photos), kinds: photos.map(() => "other"), ok: false, segs: [], amount: 0, deadline: "", reason: "", url: "", short: "" };
+  const info = { sig: photoSig(photos), rule: PAY_RULE, kinds: photos.map(() => "other"), ok: false, segs: [], amount: 0, deadline: "", reason: "", url: "", short: "" };
   if (!photos.length) return info;
   const ai = apiKey ? photos.map(p => geminiCall(apiKey, PAY_PROMPT, p, 400).catch(() => null)) : photos.map(() => Promise.resolve(null));
   const zx = photos.map(p => zxScan(p, ["Code39", "QRCode"]).catch(() => []));
@@ -206,8 +231,10 @@ async function analyzePayment(r, photos, apiKey, user) {
   const markSlip = (i) => { info.kinds[i] = info.kinds[i] === "policy" || info.kinds[i] === "both" ? "both" : "payslip"; };
   // 條碼：先用直接解線條的結果，沒有才用 AI 讀的數字
   for (let i = 0; i < photos.length && !info.ok; i++) {
-    const v = pickStoreCodes(zxRes[i].filter(x => x.format === "Code39"));
-    if (v) { Object.assign(info, { ok: true, segs: v.segs, amount: v.amount, deadline: v.deadline, reason: "" }); markSlip(i); }
+    const cands = storeCandidates(zxRes[i].filter(x => x.format === "Code39"));
+    // 好幾組（建議／原投保）：用 AI 讀到的原投保組合金額對；對不到就用右邊那組
+    const v = cands.length > 1 ? (cands.find(c => aiRes[i] && c.amount === Number(aiRes[i].amount)) || cands.slice().sort((p, q) => q.x - p.x)[0]) : cands[0];
+    if (v) { Object.assign(info, { ok: true, segs: v.segs, amount: v.amount, deadline: v.deadline, reason: "" }, cands.length > 1 ? { plan: "原投保組合" } : {}); markSlip(i); }
   }
   let firstFail = "";
   for (let i = 0; i < photos.length && !info.ok; i++) {

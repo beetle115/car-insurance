@@ -568,7 +568,7 @@ function renderPayBox() {
   else {
     const i = bar.info;
     barHtml = `<div class="pay-res"><img src="${bar.barcodeUrl || bar.stored}" alt="超商條碼" data-pv="bar"><div class="s">${i.ok
-      ? `✓ 3 段條碼驗算通過<br>NT$${i.amount.toLocaleString()}${i.deadline ? `・期限 ${fmtMD(i.deadline)}` : ""}`
+      ? `✓ 3 段條碼驗算通過<br>NT$${i.amount.toLocaleString()}${i.deadline ? `・期限 ${fmtMD(i.deadline)}` : ""}${i.plan ? `<br>已用「原投保組合」${(i.others || []).length ? `（建議組合 NT$${i.others.map(n => n.toLocaleString()).join("／")} 沒用）` : ""}` : ""}`
       : `⚠️ 條碼沒辦法確認（${escHtml(i.reason || "")}），請靠近一點、對準 3 條條碼重拍`}</div></div>
       <div class="row" style="gap:8px"><button type="button" class="btn2 btn-sm" style="flex:1" data-shot="bar">重拍條碼</button><button type="button" class="btn2 btn-sm" style="flex:1" data-del="bar">移除</button></div>`;
   }
@@ -612,7 +612,7 @@ function payForSave(it, oldCount, policyCount) {
   const photos = [bar && bar.stored, qr && qr.stored].filter(Boolean);
   if (!photos.length) return null;
   const bi = bar ? bar.info : { ok: false, segs: [], reason: "沒拍條碼" };
-  const info = { ok: !!bi.ok, segs: bi.segs || [], amount: bi.amount || 0, deadline: bi.deadline || "", reason: bi.ok ? "" : (bi.reason || ""), url: (qr && qr.url) || "", short: "" };
+  const info = { rule: PAY_RULE, plan: bi.plan || "", ok: !!bi.ok, segs: bi.segs || [], amount: bi.amount || 0, deadline: bi.deadline || "", reason: bi.ok ? "" : (bi.reason || ""), url: (qr && qr.url) || "", short: "" };
   return { photos, kinds: Array(oldCount).fill("other").concat(Array(policyCount || 0).fill("policy"), photos.map(() => "payslip")), info };
 }
 
@@ -1220,7 +1220,9 @@ function openNotice(id) {
     try {
       const photos = await loadPhotos(r);
       const key = apiKey();
-      info = r.payInfo && r.payInfo.sig === photoSig(photos) ? r.payInfo : await analyzePayment(r, photos, key, S.user);
+      // 新光繳費單有「建議／原投保」兩組條碼：舊規則讀過的重讀一次，改用原投保組合
+      const stale = /新光/.test(r.company || "") && r.payInfo && r.payInfo.rule !== PAY_RULE && key;
+      info = r.payInfo && r.payInfo.sig === photoSig(photos) && !stale ? r.payInfo : await analyzePayment(r, photos, key, S.user);
       if (key && info !== r.payInfo) recordsCol.doc(id).update({ payInfo: info }).catch(() => {});
       const files = await Promise.all(photos.map(async (src, i) => { const b = await (await fetch(src)).blob(); return new File([b], `${name}-${i + 1}.jpg`, { type: b.type || "image/jpeg" }); }));
       const LABEL = { policy: "投保內容", payslip: "繳款單", both: "投保內容", other: "其他照片" };
