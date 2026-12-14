@@ -1180,8 +1180,7 @@ async function openRenew(id) {
 // 一鍵傳送：文字＋投保內容照片＋重畫好的超商條碼，QR Code 繳費網址縮成短網址放進文字
 // 手機／平板才有分享選單（iPad 的 Safari 會假裝成 Mac，用觸控點判斷）
 function isPhoneLike() { return /iPhone|iPad|Android/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); }
-// 電腦：打開電腦版 LINE（LINE 的分享連結只支援手機，電腦沒辦法直接選好友）
-function openLineApp() { const a = document.createElement("a"); a.href = "line://"; document.body.appendChild(a); a.click(); a.remove(); }
+// 電腦：LINE 的分享連結和 line:// 都只支援手機，電腦版 LINE 會跳出「LINE應用程式專用功能」QR 視窗，所以電腦只複製＋下載，不開 LINE
 function openNotice(id) {
   const r = byId(id); if (!r) return;
   const phone = isPhoneLike();
@@ -1195,15 +1194,15 @@ function openNotice(id) {
     <div id="ntAtt"></div>
     <label class="row" style="font-size:14px;color:#cbd5e1"><input type="checkbox" id="ntMark" checked>記錄為「已通知」（清單上會顯示通知日期）</label>
     <button type="button" class="btn btn-line nt-big" id="ntShare"></button>
-    <div class="muted nt-hint">${phone ? "按下後文字會自動複製好，手機跳出分享選單 → 選 LINE → 選客戶 → 送出。若 LINE 只帶圖片沒帶文字，在輸入框長按「貼上」即可。" : "電腦版：按下後文字自動複製、圖片下載到電腦，並打開電腦版 LINE → 點客戶 → 貼上文字（⌘V／Ctrl+V）→ 把下載的圖片一起選起來拖進對話框 → 送出。"}</div>
-    <div class="nt-sub"><button type="button" class="btn2" id="ntCopy">只複製文字</button><button type="button" class="btn2" id="ntLine">${phone ? "只傳文字到 LINE" : "複製文字並打開 LINE"}</button></div>`);
+    <div class="muted nt-hint">${phone ? "按下後文字會自動複製好，手機跳出分享選單 → 選 LINE → 選客戶 → 送出。若 LINE 只帶圖片沒帶文字，在輸入框長按「貼上」即可。" : "電腦版：按下後文字自動複製、圖片下載到電腦 → 切到 LINE 點客戶 → 貼上文字（⌘V／Ctrl+V）→ 把下載的圖片一起選起來拖進對話框 → 送出。"}</div>
+    <div class="nt-sub"><button type="button" class="btn2" id="ntCopy">只複製文字</button>${phone ? '<button type="button" class="btn2" id="ntLine">只傳文字到 LINE</button>' : ""}</div>`);
   const ta = L.el.querySelector("#ntText"), att = L.el.querySelector("#ntAtt"), shareBtn = L.el.querySelector("#ntShare");
   ta.addEventListener("input", () => { edited = true; });
   const drawText = () => { if (!edited) { const t = buildNotice(r, lang), extra = payNoticeLines(info, lang), cut = t.lastIndexOf("\n"); ta.value = extra && cut > 0 ? t.slice(0, cut) + extra + t.slice(cut) : t + extra; } L.el.querySelectorAll("#ntLang button").forEach(b => b.classList.toggle("on", b.dataset.l === lang)); };
   const drawAtt = () => {
     const on = items.filter(x => x.on).length;
     shareBtn.disabled = busy;
-    shareBtn.textContent = busy ? "整理圖片中…" : !phone ? (on ? `複製文字＋下載 ${on} 張圖片` : "複製文字並打開 LINE") : on ? `一鍵傳送（文字＋${on} 張圖片）` : "一鍵傳送（文字）";
+    shareBtn.textContent = busy ? "整理圖片中…" : !phone ? (on ? `複製文字＋下載 ${on} 張圖片` : "複製文字") : on ? `一鍵傳送（文字＋${on} 張圖片）` : "一鍵傳送（文字）";
     if (busy) { att.innerHTML = `<div class="nt-info">正在辨識繳費單（條碼、QR Code）…</div>`; return; }
     if (!items.length) { att.innerHTML = ""; return; }
     const notes = [];
@@ -1264,15 +1263,14 @@ function openNotice(id) {
       setTimeout(() => URL.revokeObjectURL(url), 4000);
       await new Promise(res => setTimeout(res, 250));
     }
-    if (!phone) openLineApp();
     await mark(); closeLayer(L); toast(files.length ? `文字已複製、${files.length} 張圖片已下載，到 LINE 點客戶貼上，再把圖片拖進去` : "文字已複製，到 LINE 點客戶貼上");
   });
   L.el.querySelector("#ntCopy").addEventListener("click", async () => {
     await copyText(); await mark(); closeLayer(L); toast(`已複製【${r.clientName || r.plateNumber}】續保通知`);
   });
-  L.el.querySelector("#ntLine").addEventListener("click", async () => {
+  if (phone) L.el.querySelector("#ntLine").addEventListener("click", async () => {
     if (phone) window.open("https://line.me/R/share?text=" + encodeURIComponent(ta.value), "_blank");
-    else { await copyText(); openLineApp(); toast("文字已複製，到 LINE 點客戶貼上"); }
+    else { await copyText(); toast("文字已複製，到 LINE 點客戶貼上"); }
     await mark(); closeLayer(L);
   });
 }
