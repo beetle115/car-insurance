@@ -157,11 +157,51 @@ const PAID_HIDE_DAYS = 60;
 function isPaid(r) {
   const d = dueDate(r); if (!d || !r.paidFor) return false;
   if (r.paidFor === d) return true;                       // 舊資料：標記已繳但沒加年
-  return addYearsIso(r.paidFor, 1) === d && daysBetween(todayIso(), d) > PAID_HIDE_DAYS;
+  return (addYearsIso(r.paidFor, 1) === d || r.paidTo === d) && daysBetween(todayIso(), d) > PAID_HIDE_DAYS;
 }
-// 這筆是「繳費後自動加過一年」的（可以復原）
-function isRolledPaid(r) { const d = dueDate(r); return !!(d && r.paidFor && r.paidFor !== d && addYearsIso(r.paidFor, 1) === d); }
-function daysLeft(r, today) { const d = dueDate(r); return d ? daysBetween(today || todayIso(), d) : null; }
+// 這筆是「繳費後自動換到下一期」的（可以復原）
+function isRolledPaid(r) { const d = dueDate(r); return !!(d && r.paidFor && r.paidFor !== d && (addYearsIso(r.paidFor, 1) === d || r.paidTo === d)); }
+
+// ---------- 保期：任意險起保／到期、強制險起保／到期 ----------
+// startDate＝任意險這一期的起保日（也是要客戶繳費的日子，倒數算到這天）；endDate＝任意險到期日
+// 舊資料沒有 endDate：當作一年期。強制險日期只有新資料才有（compulsoryFrom／compulsoryTo）
+// 到期日不在起保日之後（例如舊版按繳費只把起保日加一年）就當作一年期
+function policyEnd(r) { const s = dueDate(r); return r.endDate && (!s || r.endDate > s) ? r.endDate : (s ? addYearsIso(s, 1) : ""); }
+// 強制險到期日：新欄位優先；舊資料「沒切齊」時記的強制險起保日（＝舊的到期日）只拿來顯示
+function compEnd(r) {
+  if (r.compulsoryTo) return r.compulsoryTo;
+  const cs = compState(r);
+  if (!cs.aligned && cs.compStart) return cs.compStart;
+  return "";
+}
+// 強制險比任意險先到期（例如在外面保兩年）：30 天內開始提醒；過期超過 30 天就不再提醒（請改日期）
+const COMP_REMIND_DAYS = 30;
+function compFirst(r, today) {
+  const c = r.compulsoryTo, d = dueDate(r);
+  if (!c || !d || c >= d) return null;
+  const n = daysBetween(today || todayIso(), c);
+  return n <= COMP_REMIND_DAYS && n >= -30 ? n : null;
+}
+// 月數（大約）：一年期 12、兩年期 24、短期 8…
+function termMonths(a, b) {
+  if (!a || !b) return 0;
+  const [y1, m1, d1] = a.split("-").map(Number), [y2, m2, d2] = b.split("-").map(Number);
+  return Math.max(0, (y2 - y1) * 12 + (m2 - m1) + (d2 - d1 >= 15 ? 1 : d2 - d1 <= -15 ? -1 : 0));
+}
+function termLabel(a, b) {
+  const m = termMonths(a, b);
+  if (!m) return "";
+  if (m === 12) return "一年期";
+  if (m === 24) return "兩年期";
+  if (m % 12 === 0) return `${m / 12} 年期`;
+  return m < 12 ? `短期 ${m} 個月` : `${m} 個月`;
+}
+function isShortTerm(r) { const s = dueDate(r), e = r.endDate; return !!(s && e && e > s && termMonths(s, e) < 12); }
+function daysLeft(r, today) {
+  const d = dueDate(r); if (!d) return null;
+  const n = daysBetween(today || todayIso(), d), c = compFirst(r, today);
+  return c !== null && c < n ? c : n;
+}
 function urgencyGroup(n) {
   if (n === null) return "nodate";
   if (n < -60) return "lost";
@@ -186,7 +226,7 @@ function remindLabel(list) {
   return s.join("、");
 }
 function isAlerting(r, today) {
-  if (isPaid(r)) return false;
+  if (isPaid(r) && compFirst(r, today) === null) return false;   // 強制險先到期：任意險繳了也要提醒
   const n = daysLeft(r, today);
   if (n === null || n < -30) return false;
   return n <= Math.max(...remindOf(r));
@@ -451,7 +491,7 @@ function checkPolicy(p, today) {
   else {
     const off = daysBetween(today || todayIso(), s);
     if (off > 400 || off < -800) warn.add("startDate");
-    if (e) { const span = daysBetween(s, e); if (!((span >= 360 && span <= 370) || (span >= 725 && span <= 735))) warn.add("startDate"); }
+    if (e && e !== cleanDate(p.compulsoryEndDate || "")) { const span = daysBetween(s, e); if (!((span >= 360 && span <= 370) || (span >= 725 && span <= 735))) warn.add("startDate"); }
   }
   const fee = Number(p.fee) || 0;
   const car = String(p.vehicleType || "").includes("汽");
@@ -573,4 +613,14 @@ function exportCsv(records) {
     csv += [r.vehicleType, r.clientName, r.plateNumber, r.company, r.startDate || r.expiryDate, recordFee(r) || "", !c.has ? "未含強" : !c.aligned ? "強未切齊" : "", r.note || r.coverageDetails || ""].map(q).join(",") + "\n";
   });
   return csv;
+}
+
+// 舊資料／新資料 → 表單上的四個日期（舊資料沒有就留空，讓表單自動補）
+function recordTerm(r) {
+  const cs = compState(r);
+  return {
+    end: r.endDate && r.endDate > (dueDate(r) || "") ? r.endDate : "",
+    cFrom: r.compulsoryFrom || "",
+    cTo: r.compulsoryTo || (!cs.aligned && cs.compStart ? cs.compStart : "")
+  };
 }

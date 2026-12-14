@@ -141,7 +141,7 @@ function filtered() {
     if (S.veh === "car" && !isCar(r)) return false;
     if (S.veh === "moto" && isCar(r)) return false;
     if (S.tile) {
-      if (isPaid(r)) return false;
+      if (isPaid(r) && compFirst(r, today) === null) return false;
       const n = daysLeft(r, today);
       if (S.tile === "overdue" && !(n !== null && n < 0 && n >= -60)) return false;
       if (S.tile === "week" && !(n !== null && n >= 0 && n <= 7)) return false;
@@ -154,7 +154,7 @@ function render() {
   const today = todayIso();
   const all = S.records;
   let ov = 0, wk = 0, mo = 0;
-  all.forEach(r => { if (isPaid(r)) return; const n = daysLeft(r, today); if (n === null) return; if (n < 0 && n >= -60) ov++; else if (n >= 0 && n <= 7) wk++; if (n >= 0 && n <= 30) mo++; });
+  all.forEach(r => { if (isPaid(r) && compFirst(r, today) === null) return; const n = daysLeft(r, today); if (n === null) return; if (n < 0 && n >= -60) ov++; else if (n >= 0 && n <= 7) wk++; if (n >= 0 && n <= 30) mo++; });
   $("kOverdue").textContent = ov; $("kWeek").textContent = wk; $("kMonth").textContent = mo;
   const tr = $("uTrack").children, rest = Math.max(all.length - ov - mo, 0), tot = Math.max(all.length, 1);
   [ov, wk, Math.max(mo - wk, 0), rest].forEach((v, i) => { tr[i].style.flexGrow = v / tot; tr[i].style.display = v ? "" : "none"; });
@@ -193,10 +193,22 @@ function recRowNoPolicy(r) {
 }
 // 搜尋命中備註（例如實際騎車的人）時，才在第二行帶出那段備註
 function noteHit(r) { const q = S.search.trim().toLowerCase(); return q && r.note && r.note.toLowerCase().includes(q) && ![r.clientName, r.plateNumber, r.company].some(v => (v || "").toLowerCase().includes(q)) ? `<span class="note-hit">${escHtml(r.note)}</span>` : ""; }
+// 車種、保險公司：清單上用小圖示省空間（滑鼠移上去／長按看全名）
+const VEH_SVG = {
+  car: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16v-5l2-5h10l2 5v5"/><rect x="3" y="11" width="18" height="5" rx="1.5"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/></svg>',
+  moto: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="17" r="2.5"/><circle cx="18.5" cy="17" r="2.5"/><path d="M8 17h7l3-6h-4"/><path d="M14 6h2l2 5"/><path d="M5.5 14.5L8 11h5"/></svg>'
+};
+function vehIcon(r) { const car = isCar(r); return `<span class="vic" title="${car ? "汽車" : "機車"}" aria-label="${car ? "汽車" : "機車"}">${car ? VEH_SVG.car : VEH_SVG.moto}</span>`; }
+const CO_BADGE = [[/富邦/, "富", "#0e7c86"], [/國泰/, "國", "#16a34a"], [/新安|東京海上/, "東", "#be123c"], [/新光/, "新", "#d9363e"], [/和泰/, "和", "#ea580c"], [/明台/, "明", "#2563eb"], [/泰安/, "泰", "#7c3aed"], [/旺旺|友聯/, "旺", "#e11d48"], [/華南/, "華", "#0891b2"], [/第一/, "一", "#0d9488"], [/兆豐/, "兆", "#b45309"], [/台灣產|臺灣產|台產|臺產/, "台", "#4f46e5"], [/南山/, "南", "#65a30d"], [/安達/, "達", "#475569"], [/中國信託|中信/, "中", "#15803d"]];
+function coBadge(c) {
+  c = (c || "").trim();
+  const hit = c && CO_BADGE.find(([re]) => re.test(c));
+  return hit ? `<span class="cob" title="${escHtml(c)}" aria-label="${escHtml(c)}" style="background:${hit[2]}">${hit[1]}</span>` : `<span>${escHtml(c || "-")}</span>`;
+}
 function recRow(r, today) {
   if (!dueDate(r)) return recRowNoPolicy(r);
   const n = daysLeft(r, today), due = dueDate(r), paid = isPaid(r);
-  const u = paid ? "var(--green)" : n === null ? "var(--calm)" : n < 0 ? "var(--red)" : n <= 7 ? "var(--amber)" : n <= 30 ? "var(--indigo)" : "var(--calm)";
+  let u = paid ? "var(--green)" : n === null ? "var(--calm)" : n < 0 ? "var(--red)" : n <= 7 ? "var(--amber)" : n <= 30 ? "var(--indigo)" : "var(--calm)";
   let status;
   if (paid) status = "已繳費";
   else if (n === null) status = "未投保";
@@ -204,13 +216,16 @@ function recRow(r, today) {
   else if (n === 0) status = "今天起保";
   else if (n === 1) status = "明天起保";
   else status = `剩<span class="num">${n}</span>天`;
-  const cs = compState(r);
-  const warn = (!cs.has ? '<span class="warn">未含強</span>' : "") + (!cs.aligned ? '<span class="warn">強未切齊</span>' : "");
+  const cf = compFirst(r, today);
+  if (cf !== null) u = cf < 0 ? "var(--red)" : cf <= 7 ? "var(--amber)" : "var(--indigo)";
+  if (cf !== null) status = cf < 0 ? `強制過期<span class="num">${-cf}</span>天` : cf === 0 ? "強制今天到期" : `強制剩<span class="num">${cf}</span>天`;
+  const cs = compState(r), end = policyEnd(r), cEnd = compEnd(r);
+  const warn = (!cs.has ? '<span class="warn">未含強</span>' : "") + (!cs.aligned ? '<span class="warn">強未切齊</span>' : "") + (isShortTerm(r) ? `<span class="short">短期・到 ${fmtYMD(end).slice(5)}</span>` : "");
   const notified = notifiedThisTerm(r) ? `<span class="nt">已通知</span>` : "";
   const ph = photoCountOf(r), cov = r.coverageCount || coverageCount(r.coverage);
   return `<article class="rec" data-id="${r.id}" style="--u:${u}">
     <div class="r1"><span class="name">${escHtml(r.clientName || "（無姓名）")}</span>${r.plateNumber ? `<span class="plate">${escHtml(r.plateNumber)}</span>` : ""}${r.prospect ? '<span class="pros">潛在客戶</span>' : ""}${warn}<span class="status">${status}</span></div>
-    <div class="r2"><span>${isCar(r) ? "汽車" : "機車"}</span><span>${escHtml(r.company || "-")}</span><span>起保 <span class="d">${fmtYMD(due) || "—"}</span></span>${cs.has && !cs.aligned && cs.compStart ? `<span class="comp-d">強制起保 <span class="d">${fmtYMD(cs.compStart)}</span></span>` : ""}${notified}${noteHit(r)}</div>
+    <div class="r2">${vehIcon(r)}${coBadge(r.company)}<span>起保 <span class="d">${fmtYMD(due) || "—"}</span></span>${cEnd && cEnd !== end ? `<span class="comp-d">強制到期 <span class="d">${fmtYMD(cEnd)}</span></span>` : ""}${notified}${noteHit(r)}</div>
     <div class="acts">
       <button type="button" class="a-notice" data-act="notice">${ICON.msg}通知</button>
       <button type="button" data-act="photos">${ICON.cam}照片${ph ? ` <span class="c">${ph}</span>` : ""}</button>
@@ -249,10 +264,10 @@ function renderList() {
   if (S.view === "month") {
     const groups = {}; for (let i = 1; i <= 12; i++) groups[i] = [];
     const noPol = [];
-    list.forEach(r => { const d = dueDate(r); if (!d) { noPol.push(r); return; } const m = parseInt(d.split("-")[1], 10); (groups[m] || groups[1]).push(r); });
+    list.forEach(r => { if (!dueDate(r)) { noPol.push(r); return; } const d = policyEnd(r); const m = parseInt(d.split("-")[1], 10); (groups[m] || groups[1]).push(r); });
     for (let k = 0; k < 12; k++) {
       const m = ((new Date().getMonth()) + k) % 12 + 1;   // 從這個月開始排
-      const g = groups[m].sort((a, b) => dueDate(a).slice(5).localeCompare(dueDate(b).slice(5)));
+      const g = groups[m].sort((a, b) => policyEnd(a).slice(5).localeCompare(policyEnd(b).slice(5)));
       if (!g.length && S.search) continue;
       const open = S.openMonths.has(m);
       const inc = Math.round(g.reduce((t, r) => t + recordFee(r), 0) * S.rate / 100);
@@ -267,7 +282,7 @@ function renderList() {
   } else {
     const order = [["overdue", "已過起保日未繳"], ["week", "這週要處理（7 天內）"], ["month", "30 天內"], ["later", "之後"], ["lost", "過起保日超過 60 天（可能已沒續保）"], ["paid", "已繳費"], ["nodate", "未投保車險（只有個資）"]];
     const groups = {}; order.forEach(([k]) => groups[k] = []);
-    list.forEach(r => groups[isPaid(r) && dueDate(r) ? "paid" : urgencyGroup(daysLeft(r, today))].push(r));
+    list.forEach(r => groups[isPaid(r) && dueDate(r) && compFirst(r, today) === null ? "paid" : urgencyGroup(daysLeft(r, today))].push(r));
     groups.paid.sort((a, b) => dueDate(b).localeCompare(dueDate(a)));
     groups.overdue.sort((a, b) => daysLeft(a, today) - daysLeft(b, today));
     ["week", "month", "later"].forEach(k => groups[k].sort((a, b) => daysLeft(a, today) - daysLeft(b, today)));
@@ -343,16 +358,62 @@ function getForm() {
   };
 }
 function markWarn(set) { document.querySelectorAll("#entryForm .field[data-f]").forEach(el => el.classList.toggle("warn", !!(set && set.has(el.dataset.f)))); }
-function renderComp() {
-  $("fAligned").disabled = false;
-  $("fCompWrap").classList.toggle("hidden", $("fAligned").checked);
+// ---------- 保期：任意險／強制險 起保＋到期 ----------
+// 自動帶入的日期標 data-auto="1"，自己改過就變 "0"，之後不再被自動蓋掉
+const TERM_IDS = ["fEnd", "fCFrom", "fCTo"];
+function isAuto(id) { return !$(id).value || $(id).dataset.auto === "1"; }
+function setAuto(id, v) { $(id).value = v || ""; $(id).dataset.auto = "1"; }
+function setManual(id, v) { $(id).value = v || ""; $(id).dataset.auto = v ? "0" : "1"; }
+function syncTerm(src) {
+  const has = $("fHasComp").checked, al = $("fAligned").checked, vs = $("fStart").value, ct = $("fCTo").value;
+  if (vs && isAuto("fEnd")) setAuto("fEnd", addYearsIso(vs, 1));
+  // 切齊強制險：任意險到期日跟著強制險到期日（強制險日期是自己填或 AI 讀到的才跟）
+  if (al && ct && !isAuto("fCTo") && (src === "cTo" || src === "aligned" || src === "start" || (src === "load" && isAuto("fEnd")))) setAuto("fEnd", ct);
+  // 強制險沒跟我們買：自動帶的日期不算數，清掉讓你自己填
+  if (!has) { if ($("fCFrom").dataset.auto === "1") setAuto("fCFrom", ""); if ($("fCTo").dataset.auto === "1") setAuto("fCTo", ""); }
+  // 強制險跟我們買又切齊：強制險日期就是任意險日期
+  if (has && al) {
+    if (isAuto("fCFrom")) setAuto("fCFrom", vs);
+    if (isAuto("fCTo")) setAuto("fCTo", $("fEnd").value);
+  }
+  renderTerm();
 }
-function setComp(st) { $("fHasComp").checked = !!st.has; $("fAligned").checked = !!st.aligned; $("fCompStart").value = !st.aligned ? (st.compStart || "") : ""; renderComp(); }
+function renderTerm() {
+  const vs = $("fStart").value, ve = $("fEnd").value, cf = $("fCFrom").value, ct = $("fCTo").value;
+  const has = $("fHasComp").checked, al = $("fAligned").checked;
+  const vt = termLabel(vs, ve), short = vs && ve && termMonths(vs, ve) < 12;
+  $("fVTag").textContent = vt; $("fVTag").className = "term-tag" + (short ? " short" : "");
+  const ctl = termLabel(cf, ct);
+  $("fCTag").textContent = [ctl, has ? "" : "沒跟我們買，日期要自己填"].filter(Boolean).join("・");
+  const st = $("fTermSt");
+  let html = "", cls = "";
+  if (ct && ve) {
+    if (ct === ve) { cls = "ok"; html = `✓ 已切齊：任意險和強制險同一天到期 <b>${fmtYMD(ve)}</b>${short ? `（${vt}）` : ""}`; }
+    else if (ct < ve) {
+      const m = termMonths(ct, ve);
+      cls = "bad";
+      html = al ? `⚠ 強制險 <b>${fmtYMD(ct)}</b> 到期，跟任意險到期日不一樣。要切齊的話，把任意險到期日改成同一天。`
+        : `⚠ 強制險 <b>${fmtYMD(ct)}</b> 先到期${m ? `，比任意險早 ${m} 個月` : ""}。<br>打開「切齊強制險」，任意險就會縮短到同一天。`;
+    } else { cls = "info"; html = `強制險比任意險晚到期（${fmtYMD(ct)}），任意險到期時再一起切齊。`; }
+  } else if (al && !has && !ct && vs) { cls = "info"; html = "填上強制險到期日，任意險到期日就會自動切齊。"; }
+  st.className = "term-st" + (html ? " " + cls : " hidden"); st.innerHTML = html;
+}
+function setComp(st) { $("fHasComp").checked = !!st.has; $("fAligned").checked = !!st.aligned; renderTerm(); }
+// 把一組日期帶進表單（AI 讀到的、或舊資料），然後自動補齊其他日期
+function setTerm(t) {
+  setManual("fEnd", t.end); setManual("fCFrom", t.cFrom); setManual("fCTo", t.cTo);
+  syncTerm("load");
+}
 function renderPros() { const on = $("fProspect").checked; $("prosHint").classList.toggle("hidden", !on); $("fStart").required = !on; $("fPlate").required = !on; $("fCompany").required = !on; }
 $("fProspect").addEventListener("change", renderPros);
-$("fHasComp").addEventListener("change", renderComp);
-$("fAligned").addEventListener("change", renderComp);
-$("fCompStart").addEventListener("change", () => { const cs = $("fCompStart").value, vs = $("fStart").value; if (cs && vs) { $("fAligned").checked = cs === vs; renderComp(); } });
+$("fHasComp").addEventListener("change", () => syncTerm("has"));
+$("fAligned").addEventListener("change", () => syncTerm("aligned"));
+$("fStart").addEventListener("input", () => syncTerm("start"));
+$("fEnd").addEventListener("input", () => { $("fEnd").dataset.auto = $("fEnd").value ? "0" : "1"; syncTerm("end"); });
+$("fCFrom").addEventListener("input", () => { $("fCFrom").dataset.auto = $("fCFrom").value ? "0" : "1"; syncTerm("cFrom"); });
+$("fCTo").addEventListener("input", () => { $("fCTo").dataset.auto = $("fCTo").value ? "0" : "1"; syncTerm("cTo"); });
+// iPhone 的日期選單有時只送 change
+["fStart", "fEnd", "fCFrom", "fCTo"].forEach(id => $(id).addEventListener("change", (e) => $(id).dispatchEvent(new Event("input", { bubbles: true }))));
 $("entryForm").addEventListener("input", (e) => {
   FORM.dirty = true;
   const f = e.target.closest(".field[data-f]"); if (f) { FORM.touched.add(f.dataset.f); f.classList.remove("warn"); }
@@ -367,7 +428,7 @@ $("formCloseBtn").addEventListener("click", () => { showBuildSheet(false); });
 function resetForm() {
   FORM.mode = "manual"; FORM.editId = null; FORM.item = null; FORM.matched = null; FORM.aiMode = "new"; FORM.locked = false;
   FORM.photos = []; FORM.coverage = null; FORM.dirty = false; FORM.touched = new Set();
-  $("entryForm").reset(); setComp({ has: true, aligned: true }); renderPros(); markWarn(null);
+  $("entryForm").reset(); TERM_IDS.forEach(id => setAuto(id, "")); setComp({ has: true, aligned: true }); renderPros(); markWarn(null);
   $("formTitle").textContent = "手動輸入"; $("modeSeg").classList.add("hidden"); $("formHint").classList.add("hidden");
   setDocMode(false); $("fDocs").classList.add("hidden"); $("fDocs").innerHTML = "";
   $("fCoverage").classList.add("hidden"); $("fPhotosWrap").classList.add("hidden"); $("fPay").classList.add("hidden"); $("fPay").innerHTML = "";
@@ -418,6 +479,10 @@ $("modeSeg").addEventListener("click", (e) => {
   renderMatch();
 });
 
+// 保期欄位 → 存檔（沒填到期日就當一年期）
+function termForSave(start) {
+  return { endDate: $("fEnd").value || (start ? addYearsIso(start, 1) : ""), compulsoryFrom: $("fCFrom").value || "", compulsoryTo: $("fCTo").value || "" };
+}
 // 存檔
 $("entryForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -425,7 +490,9 @@ $("entryForm").addEventListener("submit", async (e) => {
   if (FORM.mode === "ai" && FORM.item && FORM.item.kind === "doc") return saveDocCustomer(v);
   const pros = $("fProspect").checked;
   if (!v.clientName || (!pros && (!v.plateNumber || !v.startDate))) { toast(pros ? "姓名要填" : "姓名、車牌、起保日要填"); return; }
-  const data = { ...v, expiryDate: v.startDate, premium: v.fee, ...compFields($("fHasComp").checked, $("fAligned").checked, $("fCompStart").value), note: $("fNote").value.trim(), prospect: pros };
+  const term = termForSave(v.startDate);
+  if (term.endDate && v.startDate && term.endDate <= v.startDate) { toast("任意險到期日要在起保日之後"); return; }
+  const data = { ...v, expiryDate: v.startDate, premium: v.fee, ...term, ...compFields($("fHasComp").checked, $("fAligned").checked, term.compulsoryTo), note: $("fNote").value.trim(), prospect: pros };
   $("formSaveBtn").disabled = true;
   try {
     if (FORM.mode === "edit") {
@@ -530,7 +597,7 @@ function editRecord(id) {
   FORM.mode = "edit"; FORM.editId = id; FORM.photos = []; FORM.photosChanged = false;
   setField("clientName", r.clientName); setField("plateNumber", r.plateNumber); setField("company", r.company);
   setField("startDate", r.startDate || r.expiryDate); setField("fee", recordFee(r) || ""); $("fType").value = isCar(r) ? "汽車 🚗" : "機車 🛵";
-  setComp(compState(r)); $("fNote").value = r.note || r.coverageDetails || ""; $("fProspect").checked = !!r.prospect; renderPros();
+  setComp(compState(r)); setTerm(recordTerm(r)); $("fNote").value = r.note || r.coverageDetails || ""; $("fProspect").checked = !!r.prospect; renderPros();
   $("formTitle").textContent = `編輯：${r.clientName || ""}`; $("formCancelBtn").textContent = "取消"; $("formSaveBtn").textContent = "更新儲存";
   $("fPhotosWrap").classList.remove("hidden");
   if (photoCountOf(r)) $("fPhotos").innerHTML = '<span class="muted" style="font-size:12px">照片載入中…</span>'; else renderFormPhotos();
@@ -800,6 +867,10 @@ function applyParsed(it) {
   set("fee", Number(p.fee) || "");
   if (!FORM.touched.has("vehicleType")) $("fType").value = String(p.vehicleType || "").includes("汽") ? "汽車 🚗" : "機車 🛵";
   setComp(compFromAi(p));
+  if (!FORM.touched.has("endDate") && !FORM.touched.has("compTo")) {
+    const has = $("fHasComp").checked;
+    setTerm({ end: cleanDate(p.endDate), cFrom: has ? cleanDate(p.compulsoryStartDate || "") : "", cTo: has ? cleanDate(p.compulsoryEndDate || "") : "" });
+  } else syncTerm("start");
   markWarn(it.warn);
   FORM.coverage = itemCoverage(it) || FORM.coverage; renderCoverage(); renderPages();
   renderItemState(); refreshMatch();
@@ -1010,7 +1081,8 @@ async function readCoverageFromPhotos(r) {
 function tabCoverage(body, r, opts) {
   opts = opts || {};
   const cov = r.coverage || {}, cs = compState(r), n = coverageCount(cov);
-  const compTxt = `強制險：${cs.has ? "有" : "未含"}（${cs.aligned ? "已切齊" : `未切齊${cs.compStart ? "，" + fmtRocMD(cs.compStart) + " 起保" : ""}`}）`;
+  const ce = compEnd(r);
+  const compTxt = `強制險：${cs.has ? "有" : "未含"}（${cs.aligned ? "已切齊" : "未切齊"}${ce && ce !== policyEnd(r) ? "，" + fmtRocMD(ce) + " 到期" : ""}）`;
   const again = () => { if (DR && DR.id === r.id && DR.tab === "coverage") tabCoverage(body, r, opts.next || {}); };
   body.onclick = null;
   // 自動讀取：沒有投保內容、有照片、這組照片還沒讀過
@@ -1135,36 +1207,58 @@ function tabLog(body, r) {
     <label>最近一次續保／更新<span class="muted">${t(r.renewedAt)}</span></label>
     <label>最近一次通知<span class="muted">${t(r.notifiedAt)}${notifiedThisTerm(r) ? "（這期已通知）" : ""}</span></label>
     <label>客戶點開繳費連結<span class="muted">${t(r.payLinkOpenedAt)}</span></label>
-    <label>起保日<span class="muted">${fmtYMD(r.startDate) || "—"}</span></label>
-    <label>起保日<span class="muted">${fmtYMD(dueDate(r)) || "—"}</span></label>
+    <label>任意險<span class="muted">${dueDate(r) ? `${fmtYMD(dueDate(r))} → ${fmtYMD(policyEnd(r))}${r.endDate ? "" : "（一年期）"}` : "—"}</span></label>
+    <label>強制險<span class="muted">${r.compulsoryTo ? `${fmtYMD(r.compulsoryFrom) || "—"} → ${fmtYMD(r.compulsoryTo)}` : compEnd(r) ? `${fmtYMD(compEnd(r))} 到期` : "—"}</span></label>
     <label>客戶群<span class="muted">${TEAM_LABELS[r.team] || r.team || "—"}</span></label></div>
     <div class="sec">備註</div><div style="font-size:14px;color:#cbd5e1;white-space:pre-wrap">${escHtml(r.note || r.coverageDetails || "（沒有備註）")}</div>`;
 }
 
 // ---------- 繳費：標記這一期已繳，起保日自動 +1 年（下一期）；可以改回未繳費 ----------
+// 繳費：這一期（起保～到期）繳好了，自動換到下一期
+// 下一期起保日＝這期到期日；到期日＝再一年。切齊強制險而且強制險在這一年內到期 → 下一期縮短到強制險到期日
+// 強制險跟我們買、而且跟這期同一天到期 → 強制險也一起換到下一期
+function nextTerm(r) {
+  const due = dueDate(r), end = policyEnd(r), cs = compState(r);
+  const from = end, yearTo = addYearsIso(from, 1);
+  const ct = r.compulsoryTo || "", cf = r.compulsoryFrom || "";
+  let to = yearTo, short = false;
+  if (cs.aligned && ct && ct > from && ct < yearTo) { to = ct; short = true; }
+  const up = { startDate: from, expiryDate: from, endDate: to };
+  let compRoll = false;
+  if (cs.has && ct && ct === end) { up.compulsoryFrom = from; up.compulsoryTo = to; compRoll = true; }
+  return { due, end, from, to, short, compRoll, ct, cf, up };
+}
 async function openRenew(id) {
   const r = byId(id); if (!r) return;
   const due = dueDate(r);
   if (!due) { toast("這筆沒有起保日，請先編輯補上"); return; }
   if (isPaid(r)) {
-    const back = isRolledPaid(r) ? r.paidFor : due;
+    const prev = r.paidPrev || null;
+    const back = prev ? prev.startDate : (isRolledPaid(r) ? r.paidFor : due);
     if (!(await confirmBox("改回未繳費？", `${escHtml(r.clientName || r.plateNumber || "這筆")} 的起保日會改回 ${fmtYMD(back)}。`, "改回未繳費"))) return;
-    try { await recordsCol.doc(id).update({ startDate: back, expiryDate: back, paidFor: FV.delete(), paidAt: FV.delete() }); toast("已改回未繳費"); } catch (e) { alert("更新失敗：" + e.message); }
+    const up = { startDate: back, expiryDate: back, paidFor: FV.delete(), paidAt: FV.delete(), paidTo: FV.delete(), paidPrev: FV.delete() };
+    if (prev) { up.endDate = prev.endDate || FV.delete(); up.compulsoryFrom = prev.compulsoryFrom || FV.delete(); up.compulsoryTo = prev.compulsoryTo || FV.delete(); }
+    else if (r.endDate) up.endDate = addYearsIso(back, 1);
+    try { await recordsCol.doc(id).update(up); toast("已改回未繳費"); } catch (e) { alert("更新失敗：" + e.message); }
     return;
   }
-  const next = addYearsIso(due, 1);
+  const nt = nextTerm(r);
+  const cs = compState(r);
+  const compLine = nt.compRoll ? `強制險 <b style="color:#fff">${fmtYMD(nt.from)} → ${fmtYMD(nt.to)}</b>（一起換）`
+    : nt.ct ? `強制險 ${fmtYMD(nt.ct)} 到期，${nt.ct < nt.from ? "這次沒有一起換，記得確認強制險" : "日期不變"}` : "";
   const L = openLayer("modal", `${head("確認已繳費", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · 起保 ${fmtYMD(due)}`)}
     <label class="field"><span>這期保費</span><input class="inp" type="number" inputmode="numeric" id="rnFee" value="${recordFee(r) || ""}"></label>
     <label class="field"><span>備註</span><input class="inp" id="rnNote" value="${escHtml(r.note || `${due.slice(0, 4)}已繳費完成`)}"></label>
-    <div style="font-size:13px;color:#cbd5e1;line-height:1.6">起保日會自動改成下一期 <b style="color:#fff">${fmtYMD(next)}</b>，明年起保前再開始提醒。</div>
+    <div class="rn-next">下一期會自動換成：<br>任意險 <b>${fmtYMD(nt.from)} → ${fmtYMD(nt.to)}</b>${nt.short ? `（短期 ${termMonths(nt.from, nt.to)} 個月，切齊強制險）` : ""}${compLine ? "<br>" + compLine : ""}<br><span class="muted">${fmtYMD(nt.from)} 前 ${PAID_HIDE_DAYS} 天再開始提醒。</span></div>
     <label class="row" style="font-size:13px;color:#cbd5e1"><input type="checkbox" id="rnPhoto">順便拍新保單存檔</label>
     <div class="modal-acts"><button type="button" class="btn2" data-close>取消</button><button type="button" class="btn btn-green" id="rnOk">確定已繳費</button></div>`);
   L.el.querySelector("#rnOk").addEventListener("click", async () => {
     const fee = Number(L.el.querySelector("#rnFee").value) || 0;
     const withPhoto = L.el.querySelector("#rnPhoto").checked;
+    const prev = { startDate: due, endDate: r.endDate || "", compulsoryFrom: r.compulsoryFrom || "", compulsoryTo: r.compulsoryTo || "" };
     try {
-      await recordsCol.doc(id).update({ startDate: next, expiryDate: next, paidFor: due, paidAt: FV.serverTimestamp(), fee, premium: fee, note: L.el.querySelector("#rnNote").value.trim() });
-      closeLayer(L); toast(`已繳費，起保日改為 ${fmtYMD(next)}`);
+      await recordsCol.doc(id).update({ ...nt.up, paidFor: due, paidTo: nt.from, paidPrev: prev, paidAt: FV.serverTimestamp(), fee, premium: fee, note: L.el.querySelector("#rnNote").value.trim() });
+      closeLayer(L); toast(`已繳費，下一期起保日 ${fmtYMD(nt.from)}`);
       if (withPhoto) pickPhotos(async (list) => {
         try {
           const cur = byId(id);
