@@ -13,7 +13,7 @@
 <link rel="icon" href="/v2/icon-192.png">
 <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-<link rel="stylesheet" href="/v2/app.css?v=14">
+<link rel="stylesheet" href="/v2/app.css?v=15">
 </head>
 <body>
 <div class="wrap" id="app">
@@ -56,20 +56,35 @@
       <div class="seg hidden" id="modeSeg"><button type="button" data-mode="new">新客戶</button><button type="button" data-mode="old">舊客戶續保</button></div>
     </div>
     <div class="hint hidden" id="formHint"></div>
+    <div class="pros-row"><label class="tog"><input type="checkbox" id="fProspect"><span class="track"></span>潛在客戶</label><span class="muted" id="prosHint">還沒給我做、時間到了要追蹤的客人。車牌、起保日可以先空著</span></div>
     <div class="g2">
       <label class="field" data-f="clientName"><span>姓名 *</span><input class="inp" id="fName" required></label>
       <label class="field" data-f="plateNumber"><span>車牌 *</span><input class="inp mono" id="fPlate" placeholder="ABC-8888" required></label>
       <label class="field" data-f="company"><span>保險公司 *</span><input class="inp" id="fCompany" placeholder="富邦、新光…" required></label>
-      <label class="field" data-f="startDate"><span>起保日 *</span><input class="inp" type="date" id="fStart" required></label>
       <label class="field" data-f="fee"><span>總保費</span><input class="inp" type="number" inputmode="numeric" id="fFee" placeholder="2569"></label>
       <label class="field" data-f="vehicleType"><span>車種</span><select class="inp" id="fType"><option value="機車 🛵">機車</option><option value="汽車 🚗">汽車</option></select></label>
     </div>
-    <div class="comp-row">
-      <label class="tog"><input type="checkbox" id="fHasComp" checked><span class="track"></span>含強制險</label>
-      <label class="tog"><input type="checkbox" id="fAligned" checked><span class="track"></span>切齊強制險</label>
+    <div class="term" id="fTerm">
+      <div class="term-box">
+        <div class="term-h"><b>任意險</b><span class="term-tag" id="fVTag"></span></div>
+        <div class="term-2">
+          <label class="field" data-f="startDate"><span>起保日 *</span><input class="inp" type="date" id="fStart" required></label>
+          <label class="field" data-f="endDate"><span>到期日</span><input class="inp" type="date" id="fEnd"></label>
+        </div>
+      </div>
+      <div class="term-box">
+        <div class="term-h"><b>強制險</b><span class="comp-row">
+          <label class="tog tog-sm"><input type="checkbox" id="fHasComp" checked><span class="track"></span>含強制險</label>
+          <label class="tog tog-sm"><input type="checkbox" id="fAligned" checked><span class="track"></span>切齊強制險</label>
+        </span></div>
+        <div class="term-2">
+          <label class="field" data-f="compFrom"><span>起保日</span><input class="inp" type="date" id="fCFrom"></label>
+          <label class="field" data-f="compTo"><span>到期日</span><input class="inp" type="date" id="fCTo"></label>
+        </div>
+        <div class="term-note" id="fCTag"></div>
+      </div>
+      <div class="term-st hidden" id="fTermSt"></div>
     </div>
-    <div class="pros-row"><label class="tog"><input type="checkbox" id="fProspect"><span class="track"></span>潛在客戶</label><span class="muted" id="prosHint">還沒給我做、時間到了要追蹤的客人。車牌、起保日可以先空著</span></div>
-    <label class="field hidden" id="fCompWrap"><span>強制險起保日（沒切齊才要填）</span><input class="inp" type="date" id="fCompStart"></label>
     <div class="hint info hidden" id="fCoverage"></div>
     <div class="pg-more hidden" id="fPages"></div>
     <div class="doc-box hidden" id="fDocs"></div>
@@ -141,10 +156,10 @@
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
-<script src="/v2/lib.js?v=8"></script>
+<script src="/v2/lib.js?v=9"></script>
 <script src="/v2/pay.js?v=7"></script>
 <script src="/ui-switch.js?v=4"></script>
-<script src="/v2/app.js?v=25"></script>
+<script src="/v2/app.js?v=26"></script>
 <script src="/v2/partners.js?v=1"></script>
 <script src="/v2/tour.js?v=3"></script>
 </body>

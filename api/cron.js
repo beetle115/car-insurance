@@ -1,5 +1,5 @@
 // 每天早上（台灣時間 9 點左右）由 Vercel Cron 呼叫：依每筆的提醒設定推播
-import { admin, vapid, push, teamsOf, loadAccess, taipeiToday, daysLeft, dueText, isPaid } from "./_shared.js";
+import { admin, vapid, push, teamsOf, loadAccess, taipeiToday, daysLeft, dueText, compText, compFirst, isPaid } from "./_shared.js";
 
 export default async function handler(req, res) {
   const secret = process.env.CRON_SECRET;
@@ -39,9 +39,12 @@ export default async function handler(req, res) {
       const hits = [];
       for (const t of wanted) {
         for (const r of await recordsOf(t)) {
-          if (r.deletedAt || isPaid(r, today)) continue;
+          if (r.deletedAt) continue;
+          // 強制險先到期：任意險繳過了也照樣提醒
+          const cf = compFirst(r, today);
+          if (isPaid(r, today) && cf === null) continue;
           const n = daysLeft(r, today);
-          if (n !== null && remind.includes(n)) hits.push({ r, n });
+          if (n !== null && remind.includes(n)) hits.push({ r, n, comp: cf !== null && cf === n });
         }
       }
       if (!hits.length) continue;
@@ -51,9 +54,9 @@ export default async function handler(req, res) {
       if (hits.length === 1) {
         const { r, n } = hits[0];
         const fee = Number(r.fee || r.premium || 0);
-        payload = { title: `${dueText(n)}：${r.clientName || ""} ${r.plateNumber || ""}`, body: `${r.company || ""}${fee ? ` · NT$${fee.toLocaleString()}` : ""} · 點開傳續保通知`, url: `/v2/?r=${r.id}`, tag: "due-" + today };
+        payload = { title: `${hits[0].comp ? compText(n) : dueText(n)}：${r.clientName || ""} ${r.plateNumber || ""}`, body: `${r.company || ""}${fee ? ` · NT$${fee.toLocaleString()}` : ""} · 點開傳續保通知`, url: `/v2/?r=${r.id}`, tag: "due-" + today };
       } else {
-        const names = hits.slice(0, 3).map(h => `${h.r.clientName || h.r.plateNumber}（${dueText(h.n)}）`).join("、");
+        const names = hits.slice(0, 3).map(h => `${h.r.clientName || h.r.plateNumber}（${h.comp ? compText(h.n) : dueText(h.n)}）`).join("、");
         payload = { title: `今天有 ${hits.length} 件車險要提醒`, body: names + (hits.length > 3 ? ` 等 ${hits.length} 件` : "") + " · 點開看清單", url: "/v2/", tag: "due-" + today };
       }
       if (await push(s, payload)) sent++;

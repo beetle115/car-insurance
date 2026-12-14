@@ -479,7 +479,7 @@ body.scroll-lock { position: fixed; left: 0; right: 0; overflow: hidden; }
 }
 
 /* 拍到證件（不是保單）：先建客戶資料 */
-#entryForm.doc-mode [data-f="company"], #entryForm.doc-mode [data-f="startDate"], #entryForm.doc-mode [data-f="fee"], #entryForm.doc-mode .comp-row, #entryForm.doc-mode #fCompWrap { display: none; }
+#entryForm.doc-mode [data-f="company"], #entryForm.doc-mode [data-f="startDate"], #entryForm.doc-mode [data-f="fee"], #entryForm.doc-mode #fTerm { display: none; }
 .doc-box { border: 1.5px solid rgba(52,211,153,.55); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: rgba(5,150,105,.08); }
 .doc-box .dh b { font-size: 14px; color: #6ee7b7; }
 .doc-box .dthumbs { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -500,3 +500,31 @@ body.scroll-lock { position: fixed; left: 0; right: 0; overflow: hidden; }
 .list-bar .pill.pros-pill.on { color: #c4b5fd; border-bottom-color: #a78bfa; }
 .list-bar .pill.pros-pill span { font-size: 12px; opacity: .8; }
 .rec .note-hit { color: #c4b5fd; }
+
+/* ---------- 保期：任意險／強制險 起保＋到期 ---------- */
+.term { display: grid; gap: 10px; }
+.term-box { display: grid; gap: 8px; background: rgba(255,255,255,0.03); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; }
+.term-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-height: 28px; }
+.term-h b { font-size: 14px; }
+.term-h .comp-row { gap: 12px; }
+.term-tag { font-size: 12px; color: var(--muted); }
+.term-tag.short { color: #5eead4; font-weight: 700; }
+.term-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.term-2 .field > span { font-size: 12px; }
+.term-note { font-size: 12px; color: var(--muted); }
+.term-note:empty { display: none; }
+.tog.tog-sm { font-size: 13px; gap: 6px; }
+.tog.tog-sm .track { width: 36px; height: 21px; }
+.tog.tog-sm .track::after { width: 15px; height: 15px; }
+.tog.tog-sm input:checked + .track::after { left: 18px; }
+.term-st { border-radius: 10px; padding: 9px 12px; font-size: 13px; line-height: 1.55; }
+.term-st.ok { background: rgba(5,150,105,0.14); color: #a7f3d0; }
+.term-st.bad { background: rgba(251,146,60,0.14); color: #fed7aa; }
+.term-st.info { background: rgba(99,102,241,0.12); color: #c7d2fe; }
+.rn-next { font-size: 13px; color: #cbd5e1; line-height: 1.7; background: rgba(20,184,166,0.10); border: 1px solid rgba(94,234,212,0.3); border-radius: 10px; padding: 10px 12px; }
+.rn-next b { color: #fff; }
+/* 清單：短期、車種圖示、保險公司小方塊 */
+.rec .short { font-size: 12px; color: #5eead4; border: 1px solid rgba(94,234,212,.45); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.rec .r2 .vic { display: inline-flex; align-items: center; color: var(--soft); margin-right: -2px; }
+.rec .r2 .cob { display: inline-grid; place-items: center; width: 19px; height: 19px; border-radius: 5px; color: #fff; font-size: 11.5px; font-weight: 800; line-height: 1; flex: none; }
+.rec .r2 { align-items: center; }

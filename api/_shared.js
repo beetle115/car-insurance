@@ -103,8 +103,20 @@ function addYear(iso) { const [y, m, d] = iso.split("-").map(Number); return `${
 export function isPaid(r, today) {
   const d = dueDate(r); if (!d || !r.paidFor) return false;
   if (r.paidFor === d) return true;
-  return addYear(r.paidFor) === d && days(today || taipeiToday(), d) > 60;
+  return (addYear(r.paidFor) === d || r.paidTo === d) && days(today || taipeiToday(), d) > 60;
 }
-export function daysLeft(r, today) { const d = dueDate(r); return d ? days(today, d) : null; }
+// 強制險比任意險先到期（例如在外面保兩年）：30 天內開始算，過期超過 30 天不再提醒
+export function compFirst(r, today) {
+  const c = r.compulsoryTo, d = dueDate(r);
+  if (!c || !d || c >= d) return null;
+  const n = days(today, c);
+  return n <= 30 && n >= -30 ? n : null;
+}
+export function daysLeft(r, today) {
+  const d = dueDate(r); if (!d) return null;
+  const n = days(today, d), c = compFirst(r, today);
+  return c !== null && c < n ? c : n;
+}
 export function remindOf(r) { return Array.isArray(r.remind) && r.remind.length ? r.remind : [1]; }
+export function compText(n) { return n === 0 ? "強制險今天到期" : n < 0 ? `強制險已過期 ${-n} 天` : `強制險 ${n} 天後到期`; }
 export function dueText(n) { return n === 0 ? "今天起保" : n === 1 ? "明天起保" : n < 0 ? `已過起保日 ${-n} 天` : `${n} 天後起保`; }
