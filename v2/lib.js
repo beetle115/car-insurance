@@ -328,7 +328,45 @@ function givenNameOf(rawName) {
   return rawName.length >= 2 ? rawName.slice(1) : rawName;
 }
 function noticeLangOf(r, team) { return NOTICE_LANG[r.team || team] || "zh"; }
-function buildNotice(r, lang) {
+// ---------- 自訂通知樣式（2026-12-15 甲霖）：個資用 {姓名}{車牌}{公司}{日期}{保費} 代入 ----------
+const TPL_KEYS = ["姓名", "車牌", "公司", "日期", "保費"];
+function noticeVars(r, lang) {
+  const due = dueDate(r) || r.startDate || r.expiryDate || "";
+  let date = due;
+  if (due) { const p = due.split("-"); date = lang === "vi" ? `${parseInt(p[2], 10)}/${parseInt(p[1], 10)}` : `${parseInt(p[1], 10)}月${parseInt(p[2], 10)}日`; }
+  const fee = recordFee(r);
+  return { 姓名: lang === "vi" ? "" : givenNameOf(r.clientName), 車牌: r.plateNumber || "", 公司: r.company || "產險", 日期: date, 保費: fee > 0 ? fee.toLocaleString(lang === "vi" ? "vi-VN" : undefined) : "", _fee: fee > 0 ? String(fee) : "" };
+}
+// 強制險提醒（⚠️ 那行）一律自動產生，不存進樣式
+function noticeWarn(r, lang) {
+  const cst = compState(r);
+  if (lang === "vi") return "";
+  if (!cst.has) return "⚠️ 原本沒有強制險，建議這次一起保";
+  if (!cst.aligned) return "⚠️ 強制險到期日不同，建議這次一起切齊";
+  return "";
+}
+// 把這次改好的通知文字變成樣式：拿掉自動加的繳費行與強制險提醒，個資換成 {欄位}
+function makeNoticeTpl(text, r, lang, payExtra) {
+  let t = String(text || "").replace(/\r/g, "");
+  if (payExtra) t = t.split(payExtra).join("");
+  t = t.split("\n").filter(l => !/^\s*⚠️/.test(l)).join("\n");
+  const v = noticeVars(r, lang);
+  const pairs = [["車牌", v.車牌], ["日期", v.日期], ["保費", v.保費], ["保費", v._fee], ["公司", v.公司], ["姓名", v.姓名]]
+    .filter(([, val]) => val && String(val).length >= 1).sort((a, b) => String(b[1]).length - String(a[1]).length);
+  for (const [k, val] of pairs) t = t.split(String(val)).join(`{${k}}`);
+  return t.replace(/\n{3,}/g, "\n\n").trim();
+}
+// 用樣式產生通知：沒有保費的客戶，含 {保費} 的那行整行拿掉；強制險提醒放在最後一行之前
+function fillNoticeTpl(tpl, r, lang) {
+  const v = noticeVars(r, lang);
+  let lines = String(tpl).split("\n").filter(l => !(l.includes("{保費}") && !v.保費));
+  let t = lines.join("\n").replace(/\{(姓名|車牌|公司|日期|保費)\}/g, (m, k) => v[k] || "");
+  const w = noticeWarn(r, lang);
+  if (w) { const cut = t.lastIndexOf("\n"); t = cut > 0 ? t.slice(0, cut) + "\n" + w + t.slice(cut) : t + "\n" + w; }
+  return t;
+}
+function buildNotice(r, lang, tpl) {
+  if (tpl) return fillNoticeTpl(tpl, r, lang);
   const dateStr = r.startDate || r.expiryDate || "";
   const due = dueDate(r) || dateStr;
   const feeNum = recordFee(r);

@@ -200,10 +200,10 @@ openRenewModalById(id);
 } else if (action === "edit") {
 openEditModalById(id);
 } else if (action === "delete") {
-if (confirm("確認刪除這筆車險資料？\n（會先移到垃圾桶，30 天內可在新版「設定 › 垃圾桶」救回）")) {
+if (confirm("確認刪除這筆車險資料？\n（會先放入不續保，365 天內可在新版「設定 › 不續保」救回）")) {
 try {
 await recordsCol.doc(id).update({ deletedAt: firebase.firestore.FieldValue.serverTimestamp(), deletedBy: (auth.currentUser || {}).email || "" });
-showToast("已移到垃圾桶");
+showToast("已放入不續保");
 } catch (err) {
 alert("刪除失敗: " + err.message);
 }

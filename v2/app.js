@@ -16,7 +16,8 @@ function toast(msg, actLabel, onAct) {
   if (actLabel) { const b = document.createElement("button"); b.type = "button"; b.className = "toast-act"; b.textContent = actLabel; b.addEventListener("click", () => { t.remove(); onAct(); }); t.appendChild(b); }
   setTimeout(() => t.remove(), actLabel ? 6000 : 2600);
 }
-function byId(id) { return S.records.find(r => r.id === id); }
+// 不續保的資料也找得到（打開內容用）
+function byId(id) { return S.records.find(r => r.id === id) || (S.trash || []).find(r => r.id === id); }
 
 // ---------- 疊層（抽屜、彈窗） ----------
 const layers = [];
@@ -116,6 +117,7 @@ async function loadSharedKey() { try { const d = await db.doc("config/gemini").g
 async function loadPrefs() {
   try {
     const d = await db.collection("userPrefs").doc(S.user.uid).get();
+    S.prefs = d.exists ? d.data() : {};
     if (d.exists && Array.isArray(d.data().defaultRemind) && d.data().defaultRemind.length) { localStorage.setItem("CAR_DEFAULT_REMIND", JSON.stringify(d.data().defaultRemind)); setGlobalRemind(d.data().defaultRemind); render(); }
   } catch (e) {}
 }
@@ -180,7 +182,7 @@ const ICON = {
 };
 // 還沒投保車險（只有個資）的客戶：沒有通知／繳費，主要按鈕是「補車險」
 function recRowNoPolicy(r) {
-  const more = `<button type="button" class="a-x" data-act="edit">編輯</button>${canMove() ? '<button type="button" class="a-x" data-act="move">移到誰的客戶</button>' : ""}<button type="button" class="a-x a-del" data-act="delete">刪除</button>
+  const more = `<button type="button" class="a-x" data-act="edit">編輯</button>${canMove() ? '<button type="button" class="a-x" data-act="move">移到誰的客戶</button>' : ""}<button type="button" class="a-x a-del" data-act="delete">不續保</button>
       <button type="button" class="a-more" data-act="more" aria-label="更多"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>`;
   return `<article class="rec nopol" data-id="${r.id}" style="--u:var(--calm)">
     <div class="r1"><span class="name">${escHtml(r.clientName || "（無姓名）")}</span>${r.plateNumber ? `<span class="plate">${escHtml(r.plateNumber)}</span>` : ""}${r.prospect ? '<span class="pros">潛在客戶</span>' : ""}<span class="status">未投保</span></div>
@@ -231,14 +233,14 @@ function recRow(r, today) {
       <button type="button" data-act="photos">${ICON.cam}照片${ph ? ` <span class="c">${ph}</span>` : ""}</button>
       ${paid ? `<button type="button" class="a-paid" data-act="renew" aria-pressed="true">${ICON.chk}已繳費</button>` : `<button type="button" data-act="renew" aria-pressed="false">繳費</button>`}
       <button type="button" data-act="coverage">${ICON.doc}內容${cov ? ` <span class="c">${cov}</span>` : ""}</button>
-      <button type="button" class="a-x" data-act="profile">資料卡</button><button type="button" class="a-x" data-act="edit">編輯</button><button type="button" class="a-x" data-act="log">紀錄</button>${canMove() ? '<button type="button" class="a-x" data-act="move">移到誰的客戶</button>' : ""}<button type="button" class="a-x a-del" data-act="delete">刪除</button>
-      <button type="button" class="a-more" data-act="more" aria-label="更多：資料卡、編輯、紀錄、刪除"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>
+      <button type="button" class="a-x" data-act="profile">資料卡</button><button type="button" class="a-x" data-act="edit">編輯</button><button type="button" class="a-x" data-act="log">紀錄</button>${canMove() ? '<button type="button" class="a-x" data-act="move">移到誰的客戶</button>' : ""}<button type="button" class="a-x a-del" data-act="delete">不續保</button>
+      <button type="button" class="a-more" data-act="more" aria-label="更多：資料卡、編輯、紀錄、不續保"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg></button>
     </div></article>`;
 }
 function openMoreMenu(btn, id) {
   document.querySelectorAll(".more-menu").forEach(m => m.remove());
   const m = document.createElement("div"); m.className = "more-menu";
-  m.innerHTML = `<button type="button" data-m="profile">資料卡</button><button type="button" data-m="edit">編輯</button><button type="button" data-m="log">紀錄</button>${canMove() ? '<button type="button" data-m="move">移到誰的客戶</button>' : ""}<button type="button" data-m="delete" class="danger">刪除</button>`;
+  m.innerHTML = `<button type="button" data-m="profile">資料卡</button><button type="button" data-m="edit">編輯</button><button type="button" data-m="log">紀錄</button>${canMove() ? '<button type="button" data-m="move">移到誰的客戶</button>' : ""}<button type="button" data-m="delete" class="danger">不續保</button>`;
   document.body.appendChild(m);
   const rc = btn.getBoundingClientRect();
   m.style.top = Math.min(rc.bottom + 6, innerHeight - m.offsetHeight - 10) + "px";
@@ -944,21 +946,25 @@ function openDrawer(id, tab) {
 function refreshOpenDrawer() { if (DR) { if (!byId(DR.id)) { closeLayer(DR.L); return; } renderDrawerHead(); if (DR.tab === "log") renderDrawerBody(); } }
 function renderDrawerHead() {
   const r = byId(DR.id), n = daysLeft(r), el = DR.L.el.querySelector("#drHead");
-  const chip = n === null ? "" : isPaid(r) ? '<span class="chip chip-green">✓ 已繳費</span>' : `<span class="chip ${n < 0 ? "chip-red" : n <= 7 ? "chip-orange" : "chip-blue"}">${dueLabel(n)}</span>`;
+  const chip = n === null || r.deletedAt ? "" : isPaid(r) ? '<span class="chip chip-green">✓ 已繳費</span>' : `<span class="chip ${n < 0 ? "chip-red" : n <= 7 ? "chip-orange" : "chip-blue"}">${dueLabel(n)}</span>`;
   el.innerHTML = `<div class="drawer-title"><div><h2>${escHtml(r.clientName || "（無姓名）")} <span class="mono" style="font-size:16px;color:#cbd5e1">${escHtml(r.plateNumber || "")}</span></h2>
     <div class="muted" style="font-size:13px;margin-top:4px">${isCar(r) ? "汽車" : "機車"} · ${escHtml(r.company || "-")} · ${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "保費未填"} · 起保 ${fmtYMD(dueDate(r))} ${chip}</div></div>
     <button type="button" class="x-btn" data-close aria-label="關閉">×</button></div>
-    <div class="drawer-acts">
+    ${r.deletedAt ? `<div class="nr-banner"><b>不續保</b> · 還剩 ${trashLeft(r)} 天自動刪除<br>${escHtml(notRenewReasonText(r) ? "原因：" + notRenewReasonText(r) : "（沒填原因）")}<div class="muted" style="font-size:12px">${fmtStamp(r)} ${escHtml(PEOPLE[r.deletedBy] || r.deletedBy || "")}放入</div></div>
+    <div class="drawer-acts"><button type="button" class="btn btn-sm" data-d="restore">救回</button><button type="button" class="btn2 btn-sm btn-ghost-red" data-d="purge">永久刪除</button></div>`
+    : `<div class="drawer-acts">
       <button type="button" class="btn2 btn-sm btn-notice" data-d="notice">複製通知</button>
       ${paidBtn(r, "data-d")}
       <button type="button" class="btn2 btn-sm" data-d="edit">編輯</button>
       ${canMove() ? '<button type="button" class="btn2 btn-sm" data-d="move">移到誰的客戶</button>' : ""}
-      <button type="button" class="btn2 btn-sm btn-ghost-red" data-d="delete">刪除</button></div>`;
+      <button type="button" class="btn2 btn-sm btn-ghost-red" data-d="delete">不續保</button></div>`}`;
   el.querySelector("[data-close]").addEventListener("click", () => closeLayer(DR.L));
   el.querySelectorAll("[data-d]").forEach(b => b.addEventListener("click", () => {
     const a = b.dataset.d, id = DR.id;
     if (a === "notice") openNotice(id); else if (a === "renew") openRenew(id); else if (a === "edit") editRecord(id);
     else if (a === "delete") deleteRecord(id); else if (a === "move") openMove(id);
+    else if (a === "restore") restoreRecord(id);
+    else if (a === "purge") purgeRecord(id).then(ok => { if (ok && DR) closeLayer(DR.L); });
   }));
 }
 function renderDrawerBody() {
@@ -1216,7 +1222,8 @@ function tabLog(body, r) {
 // ---------- 繳費：標記這一期已繳，起保日自動 +1 年（下一期）；可以改回未繳費 ----------
 // 繳費：這一期（起保～到期）繳好了，自動換到下一期
 // 下一期起保日＝這期到期日；到期日＝再一年。切齊強制險而且強制險在這一年內到期 → 下一期縮短到強制險到期日
-// 強制險跟我們買、而且跟這期同一天到期 → 強制險也一起換到下一期
+// 強制險：只要在這期到期日（含）以前到期，就一起往後一年（2026-12-15 甲霖：任意險、強制險都要往後一年）
+// 強制險還沒到期（例如在別家保兩年）就不動
 function nextTerm(r) {
   const due = dueDate(r), end = policyEnd(r), cs = compState(r);
   const from = end, yearTo = addYearsIso(from, 1);
@@ -1225,8 +1232,9 @@ function nextTerm(r) {
   if (cs.aligned && ct && ct > from && ct < yearTo) { to = ct; short = true; }
   const up = { startDate: from, expiryDate: from, endDate: to };
   let compRoll = false;
-  if (cs.has && ct && ct === end) { up.compulsoryFrom = from; up.compulsoryTo = to; compRoll = true; }
-  return { due, end, from, to, short, compRoll, ct, cf, up };
+  let cFrom = "", cTo = "";
+  if (ct && end && ct <= end) { cFrom = ct; cTo = addYearsIso(ct, 1); up.compulsoryFrom = cFrom; up.compulsoryTo = cTo; compRoll = true; }
+  return { due, end, from, to, short, compRoll, ct, cf, cFrom, cTo, up };
 }
 async function openRenew(id) {
   const r = byId(id); if (!r) return;
@@ -1244,8 +1252,8 @@ async function openRenew(id) {
   }
   const nt = nextTerm(r);
   const cs = compState(r);
-  const compLine = nt.compRoll ? `強制險 <b style="color:#fff">${fmtYMD(nt.from)} → ${fmtYMD(nt.to)}</b>（一起換）`
-    : nt.ct ? `強制險 ${fmtYMD(nt.ct)} 到期，${nt.ct < nt.from ? "這次沒有一起換，記得確認強制險" : "日期不變"}` : "";
+  const compLine = nt.compRoll ? `強制險 <b style="color:#fff">${fmtYMD(nt.cFrom)} → ${fmtYMD(nt.cTo)}</b>（往後一年）`
+    : nt.ct ? `強制險 ${fmtYMD(nt.ct)} 到期，還沒到期所以日期不變` : "";
   const L = openLayer("modal", `${head("確認已繳費", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · 起保 ${fmtYMD(due)}`)}
     <label class="field"><span>這期保費</span><input class="inp" type="number" inputmode="numeric" id="rnFee" value="${recordFee(r) || ""}"></label>
     <label class="field"><span>備註</span><input class="inp" id="rnNote" value="${escHtml(r.note || `${due.slice(0, 4)}已繳費完成`)}"></label>
@@ -1271,6 +1279,23 @@ async function openRenew(id) {
 }
 
 // ---------- 續保通知 ----------
+// 自訂通知樣式：每個人各存一份（userPrefs.noticeTpl.zh / .vi）
+function noticeTplOf(lang) { const t = (S.prefs || {}).noticeTpl; return t && t[lang] ? t[lang] : ""; }
+async function setNoticeTpl(lang, tpl) {
+  const all = Object.assign({}, (S.prefs || {}).noticeTpl); if (tpl) all[lang] = tpl; else delete all[lang];
+  S.prefs = Object.assign({}, S.prefs, { noticeTpl: all });
+  await db.collection("userPrefs").doc(S.user.uid).set({ email: S.user.email, noticeTpl: all, updatedAt: FV.serverTimestamp() }, { merge: true });
+}
+function tplPreviewHtml(tpl) { return escHtml(tpl).replace(/\{(姓名|車牌|公司|日期|保費)\}/g, '<span class="tk">$1</span>'); }
+async function askSaveNoticeTpl(text, r, lang, payExtra) {
+  const tpl = makeNoticeTpl(text, r, lang, payExtra);
+  if (!tpl) { toast("通知內容是空的"); return false; }
+  const ok = await confirmBox("以後都按照這個內容通知嗎？", `<div style="margin-bottom:8px">個資會自動代入每位客戶自己的資料。</div><div class="tpl-prev">${tplPreviewHtml(tpl)}</div>
+    <div class="muted" style="font-size:12px;margin-top:8px">黃底的地方每個客戶會自動換成他的資料；繳費網址、強制險提醒還是照常自動加上。之後可到「設定 › 通知樣式」改回原本的。</div>`, "以後都這樣");
+  if (!ok) return false;
+  try { await setNoticeTpl(lang, tpl); toast("已儲存，以後通知都用這個內容"); return true; } catch (e) { alert("儲存失敗：" + e.message); return false; }
+}
+
 // 一鍵傳送：文字＋投保內容照片＋重畫好的超商條碼，QR Code 繳費網址縮成短網址放進文字
 // 手機／平板才有分享選單（iPad 的 Safari 會假裝成 Mac，用觸控點判斷）
 function isPhoneLike() { return /iPhone|iPad|Android/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); }
@@ -1285,14 +1310,17 @@ function openNotice(id) {
   const L = openLayer("modal", `${head("續保通知", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · 起保 ${fmtMD(dueDate(r))}`)}
     <div class="row">${viTeam ? `<div class="seg" id="ntLang"><button type="button" data-l="zh">中文</button><button type="button" data-l="vi">越南文</button></div>` : ""}<span class="muted" style="font-size:12px;margin-left:auto">可直接修改文字</span></div>
     <textarea class="inp" id="ntText" rows="8" aria-label="通知內容"></textarea>
+    <div class="nt-save-row"><button type="button" class="btn2 btn-sm" id="ntSave" disabled>💾 儲存</button></div>
     <div id="ntAtt"></div>
     <label class="row" style="font-size:14px;color:#cbd5e1"><input type="checkbox" id="ntMark" checked>記錄為「已通知」（清單上會顯示通知日期）</label>
     <button type="button" class="btn btn-line nt-big" id="ntShare"></button>
     <div class="muted nt-hint">${phone ? "按下後文字會自動複製好，手機跳出分享選單 → 選 LINE → 選客戶 → 送出。若 LINE 只帶圖片沒帶文字，在輸入框長按「貼上」即可。" : "電腦版：按下後文字自動複製、圖片下載到電腦 → 切到 LINE 點客戶 → 貼上文字（⌘V／Ctrl+V）→ 把下載的圖片一起選起來拖進對話框 → 送出。"}</div>
     <div class="nt-sub"><button type="button" class="btn2" id="ntCopy">只複製文字</button>${phone ? '<button type="button" class="btn2" id="ntLine">只傳文字到 LINE</button>' : ""}</div>`);
   const ta = L.el.querySelector("#ntText"), att = L.el.querySelector("#ntAtt"), shareBtn = L.el.querySelector("#ntShare");
-  ta.addEventListener("input", () => { edited = true; });
-  const drawText = () => { if (!edited) { const t = buildNotice(r, lang), extra = payNoticeLines(info, lang), cut = t.lastIndexOf("\n"); ta.value = extra && cut > 0 ? t.slice(0, cut) + extra + t.slice(cut) : t + extra; } L.el.querySelectorAll("#ntLang button").forEach(b => b.classList.toggle("on", b.dataset.l === lang)); };
+  const saveBtn = L.el.querySelector("#ntSave");
+  ta.addEventListener("input", () => { edited = true; saveBtn.disabled = false; });
+  saveBtn.addEventListener("click", () => askSaveNoticeTpl(ta.value, r, lang, payNoticeLines(info, lang)).then(ok => { if (ok) saveBtn.disabled = true; }));
+  const drawText = () => { if (!edited) { const t = buildNotice(r, lang, noticeTplOf(lang)), extra = payNoticeLines(info, lang), cut = t.lastIndexOf("\n"); ta.value = extra && cut > 0 ? t.slice(0, cut) + extra + t.slice(cut) : t + extra; } L.el.querySelectorAll("#ntLang button").forEach(b => b.classList.toggle("on", b.dataset.l === lang)); };
   const drawAtt = () => {
     const on = items.filter(x => x.on).length;
     shareBtn.disabled = busy;
@@ -1369,37 +1397,104 @@ function openNotice(id) {
   });
 }
 
-// ---------- 刪除 ----------
-// 刪除＝先移到垃圾桶（deletedAt），30 天內可救回；30 天後打開垃圾桶時自動永久刪除
-const TRASH_DAYS = 30;
+// ---------- 不續保（原本的垃圾桶） ----------
+// 放入不續保＝deletedAt＋notRenewReason；365 天後打開清單時自動永久刪除，期間可救回（2026-12-15 甲霖）
+const TRASH_DAYS = 365;
+const NR_TAGS = ["車子賣掉／報廢", "保費太貴", "轉給別家業務", "聯絡不到"];
+function myReasonTags() { return ((S.prefs || {}).reasonTags || []).filter(t => t && !NR_TAGS.includes(t)); }
+async function saveReasonTags(list) {
+  S.prefs = Object.assign({}, S.prefs, { reasonTags: list });
+  try { await db.collection("userPrefs").doc(S.user.uid).set({ email: S.user.email, reasonTags: list, updatedAt: FV.serverTimestamp() }, { merge: true }); } catch (e) {}
+}
+function askNotRenew(r) {
+  return new Promise(res => {
+    let other = false;
+    const L = openLayer("modal", `${head(`放入不續保：${escHtml(r.clientName || "")} ${escHtml(r.plateNumber || "")}？`, `${TRASH_DAYS} 天後自動刪除，期間可以到「設定 › 不續保」救回來。`)}
+      <label class="field"><span>不續保原因</span><textarea class="inp" id="nrText" rows="2" placeholder="可以點下面的原因，或自己打字（可空白）"></textarea></label>
+      <div class="nr-chips" id="nrChips"></div>
+      <div class="muted" style="font-size:12px;margin-top:-4px" id="nrHint"></div>
+      <div class="modal-acts"><button type="button" class="btn2" data-close>取消</button><button type="button" class="btn btn-red" id="nrOk">放入不續保</button></div>`, () => res(null));
+    const ta = L.el.querySelector("#nrText"), box = L.el.querySelector("#nrChips");
+    const draw = () => {
+      const mine = myReasonTags(), v = ta.value.trim();
+      box.innerHTML = NR_TAGS.map(t => `<button type="button" data-t="${escHtml(t)}" class="${!other && v === t ? "on" : ""}">${escHtml(t)}</button>`).join("")
+        + mine.map(t => `<button type="button" data-t="${escHtml(t)}" data-mine="1" class="mine${!other && v === t ? " on" : ""}">${escHtml(t)}</button>`).join("")
+        + `<button type="button" data-t="" class="${other ? "on" : ""}">其他</button>`;
+      L.el.querySelector("#nrHint").textContent = mine.length ? "自己加的原因長按可以刪掉" : "選「其他」自己打的原因，下次會變成標籤";
+    };
+    draw();
+    let pressT = null, longDone = false;
+    box.addEventListener("pointerdown", (e) => {
+      const b = e.target.closest("[data-mine]"); longDone = false; if (!b) return;
+      pressT = setTimeout(async () => {
+        longDone = true;
+        if (await confirmBox("刪除這個原因標籤？", `「${escHtml(b.dataset.t)}」以後不會再出現（已經填過的不受影響）。`, "刪除", true)) { await saveReasonTags(myReasonTags().filter(t => t !== b.dataset.t)); draw(); }
+      }, 650);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach(ev => box.addEventListener(ev, () => clearTimeout(pressT)));
+    box.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-mine]")) e.preventDefault(); });
+    box.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-t]"); if (!b || longDone) return;
+      if (b.dataset.t) { other = false; ta.value = b.dataset.t; } else { other = true; ta.value = ""; ta.focus(); }
+      draw();
+    });
+    ta.addEventListener("input", () => { if (![...NR_TAGS, ...myReasonTags()].includes(ta.value.trim())) other = true; draw(); });
+    L.el.querySelector("#nrOk").addEventListener("click", async () => {
+      const v = ta.value.trim().slice(0, 200);
+      // 自己打的原因 → 存成標籤，下次直接點
+      if (v && v.length <= 20 && ![...NR_TAGS, ...myReasonTags()].includes(v)) saveReasonTags([...myReasonTags(), v].slice(-12));
+      L.onClose = null; closeLayer(L); res(v);
+    });
+  });
+}
 async function deleteRecord(id) {
   const r = byId(id); if (!r) return;
-  if (!(await confirmBox(`刪除 ${r.clientName || ""} ${r.plateNumber || ""}？`, `會先移到垃圾桶，${TRASH_DAYS} 天內可以到「設定 › 垃圾桶」救回來。`, "移到垃圾桶", true))) return;
+  const reason = await askNotRenew(r); if (reason === null) return;
   try {
-    await recordsCol.doc(id).update({ deletedAt: FV.serverTimestamp(), deletedBy: S.user.email });
-    closeAll("drawer"); toast("已移到垃圾桶", "復原", () => restoreRecord(id));
-  } catch (e) { alert("刪除失敗：" + e.message); }
+    await recordsCol.doc(id).update({ deletedAt: FV.serverTimestamp(), deletedBy: S.user.email, notRenewReason: reason });
+    closeAll("drawer"); toast("已放入不續保", "復原", () => restoreRecord(id));
+  } catch (e) { alert("放入不續保失敗：" + e.message); }
 }
 async function restoreRecord(id) {
-  try { await recordsCol.doc(id).update({ deletedAt: FV.delete(), deletedBy: FV.delete() }); toast("已救回"); } catch (e) { alert("救回失敗：" + e.message); }
+  try { await recordsCol.doc(id).update({ deletedAt: FV.delete(), deletedBy: FV.delete(), notRenewReason: FV.delete() }); toast("已救回"); } catch (e) { alert("救回失敗：" + e.message); }
 }
-function trashAgeDays(r) { const t = r.deletedAt && r.deletedAt.toDate ? r.deletedAt.toDate() : null; return t ? Math.floor((Date.now() - t) / 86400000) : 0; }
+async function purgeRecord(id) {
+  if (!(await confirmBox("永久刪除", "永久刪除後就救不回來了。", "永久刪除", true))) return false;
+  try { await recordsCol.doc(id).delete(); await deletePhotos(id); toast("已永久刪除"); return true; } catch (err) { alert("刪除失敗：" + err.message); return false; }
+}
+function trashTime(r) { const t = r.deletedAt && r.deletedAt.toDate ? r.deletedAt.toDate() : null; return t ? t.getTime() : Date.now(); }
+function trashAgeDays(r) { return Math.floor((Date.now() - trashTime(r)) / 86400000); }
+function trashLeft(r) { return Math.max(0, TRASH_DAYS - trashAgeDays(r)); }
+function notRenewReasonText(r) {
+  if (r.notRenewReason) return r.notRenewReason;
+  if (r.dupOf) return "移客戶時對方已有同車牌";
+  if (r.replacedBy) return "被別人的同車牌資料覆蓋";
+  return "";
+}
+function fmtStamp(r) { const d = new Date(trashTime(r)); return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}`; }
+function notRenewBox(r) {
+  const why = notRenewReasonText(r);
+  return `<div class="nr-reason${why ? "" : " none"}">${why ? "原因：" + escHtml(why) : "（沒填原因）"}</div>`;
+}
 async function openTrash() {
   const old = (S.trash || []).filter(r => trashAgeDays(r) >= TRASH_DAYS);
   for (const r of old) { try { await recordsCol.doc(r.id).delete(); await deletePhotos(r.id); } catch (e) {} }
-  const L = openLayer("modal", `${head("垃圾桶", `${TEAM_LABELS[S.team]} · 刪除的資料保留 ${TRASH_DAYS} 天`)}<div id="trList"></div>`);
+  const L = openLayer("modal", `${head("不續保", `${TEAM_LABELS[S.team]} · 放入後保留 ${TRASH_DAYS} 天自動刪除 · 點一下看內容`)}<div id="trList"></div>`);
   const draw = () => {
-    const list = (S.trash || []).filter(r => trashAgeDays(r) < TRASH_DAYS).sort((a, b) => trashAgeDays(a) - trashAgeDays(b));
-    L.el.querySelector("#trList").innerHTML = list.length ? list.map(r => `<div class="alert-item" data-id="${r.id}"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700">${escHtml(r.clientName || "（無姓名）")} <span class="mono">${escHtml(r.plateNumber || "")}</span></div>
-      <div class="muted" style="font-size:12px;margin-top:2px">起保 ${fmtYMD(dueDate(r)) || "—"} · ${escHtml(PEOPLE[r.deletedBy] || r.deletedBy || "")}刪除 · 還剩 ${TRASH_DAYS - trashAgeDays(r)} 天</div></div>
-      <span class="row" style="gap:6px"><button type="button" class="btn btn-sm" data-tr="restore">救回</button><button type="button" class="btn2 btn-sm btn-ghost-red" data-tr="purge">永久刪除</button></span></div>`).join("") : '<div class="empty">垃圾桶是空的</div>';
+    if (!L.el.isConnected) return;
+    // 最新放進來的在最上面
+    const list = (S.trash || []).filter(r => trashAgeDays(r) < TRASH_DAYS).sort((a, b) => trashTime(b) - trashTime(a));
+    L.el.querySelector("#trList").innerHTML = list.length ? list.map(r => { const left = trashLeft(r); return `<div class="alert-item nr-item" data-id="${r.id}"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700">${escHtml(r.clientName || "（無姓名）")} <span class="mono">${escHtml(r.plateNumber || "")}</span> <span class="chip ${left <= 30 ? "chip-red" : "chip-gray"}">還剩 ${left} 天</span></div>
+      <div class="muted" style="font-size:12px;margin-top:2px">${fmtStamp(r)} ${escHtml(PEOPLE[r.deletedBy] || r.deletedBy || "")}放入 · 起保 ${fmtYMD(dueDate(r)) || "—"}</div>${notRenewBox(r)}</div>
+      <span class="row" style="gap:6px;flex-direction:column;align-items:stretch"><button type="button" class="btn btn-sm" data-tr="restore">救回</button><button type="button" class="btn2 btn-sm btn-ghost-red" data-tr="purge">永久刪除</button></span></div>`; }).join("") : '<div class="empty">目前沒有不續保的資料</div>';
   };
   draw();
   L.el.querySelector("#trList").addEventListener("click", async (e) => {
-    const b = e.target.closest("[data-tr]"); if (!b) return;
-    const id = b.closest("[data-id]").dataset.id;
+    const row = e.target.closest("[data-id]"); if (!row) return;
+    const id = row.dataset.id, b = e.target.closest("[data-tr]");
+    if (!b) { closeLayer(L); openDrawer(id); return; }
     if (b.dataset.tr === "restore") await restoreRecord(id);
-    else if (await confirmBox("永久刪除", "永久刪除後就救不回來了。", "永久刪除", true)) { try { await recordsCol.doc(id).delete(); await deletePhotos(id); toast("已永久刪除"); } catch (err) { alert("刪除失敗：" + err.message); } }
+    else await purgeRecord(id);
     setTimeout(draw, 400);
   });
 }
@@ -1437,15 +1532,15 @@ function openMove(id) {
     }
     if (!(await doMove(r, to, toTrash, toTrash ? dups[0].id : null))) return;
     if (replace) await trashReplaced(dups[0].id, id);
-    closeAll("drawer"); closeLayer(L); toast(toTrash ? `已移到「${TEAM_LABELS[to]}」的垃圾桶（${TRASH_DAYS} 天內可救回）` : replace ? `已覆蓋「${TEAM_LABELS[to]}」原有的資料（舊的在對方垃圾桶）` : `已移到「${TEAM_LABELS[to]}」`);
+    closeAll("drawer"); closeLayer(L); toast(toTrash ? `已移到「${TEAM_LABELS[to]}」的不續保（${TRASH_DAYS} 天內可救回）` : replace ? `已覆蓋「${TEAM_LABELS[to]}」原有的資料（舊的在對方不續保）` : `已移到「${TEAM_LABELS[to]}」`);
   });
 }
-// 覆蓋：對方原本那筆放進對方垃圾桶（可救回）
+// 覆蓋：對方原本那筆放進對方不續保（可救回）
 async function trashReplaced(oldId, newId) {
   try { await recordsCol.doc(oldId).update({ deletedAt: FV.serverTimestamp(), deletedBy: S.user.email, replacedBy: newId }); }
-  catch (err) { alert("新資料已移過去，但對方原本那筆沒放進垃圾桶：" + err.message); }
+  catch (err) { alert("新資料已移過去，但對方原本那筆沒放進不續保：" + err.message); }
 }
-// 實際搬移：主資料＋資料卡＋照片；toTrash 時直接放進對方垃圾桶（救回時回到對方客戶群）
+// 實際搬移：主資料＋資料卡＋照片；toTrash 時直接放進對方不續保（救回時回到對方客戶群）
 async function doMove(r, to, toTrash, dupId) {
   const id = r.id, from = r.team || S.team;
   const upd = { team: to, movedFrom: from, movedBy: S.user.email, movedAt: FV.serverTimestamp() };
@@ -1464,7 +1559,7 @@ async function doMove(r, to, toTrash, dupId) {
   try { if (r.photoCount && !inlinePhotos(r)) await photosCol.doc(id).update({ team: to }); } catch (err) { /* 照片搬移失敗不影響主資料 */ }
   return true;
 }
-// 移過去前發現對方已有同車牌：讓甲霖選「移到對方垃圾桶」／「兩筆都留」／取消
+// 移過去前發現對方已有同車牌：讓甲霖選「移到對方不續保」／「兩筆都留」／取消
 function dupBox(mine, theirs, count, to) {
   const who = TEAM_LABELS[to], whoName = who.replace(/的客戶$/, "");
   const card = (tag, x) => {
@@ -1476,8 +1571,8 @@ function dupBox(mine, theirs, count, to) {
       <div class="dup-warn">「${escHtml(who)}」裡已經有 <b>${escHtml(theirs.plateNumber || "")}</b>${count > 1 ? `（共 ${count} 筆）` : ""}，你要怎麼處理這一筆？</div>
       <div class="dup-cmp">${card("你要移過去的", mine)}${card("對方已經有的", theirs)}</div>
       <div class="dup-opt">
-        <button type="button" class="btn" data-p="trash">移到${escHtml(whoName)}的垃圾桶<small>這筆移過去後直接放進對方的垃圾桶，${TRASH_DAYS} 天內可救回；救回時回到${escHtml(who)}</small></button>
-        <button type="button" class="btn2" data-p="replace">覆蓋對方原有的資料<small>用你這筆取代；對方原本那筆放進對方垃圾桶，${TRASH_DAYS} 天內可救回</small></button>
+        <button type="button" class="btn" data-p="trash">移到${escHtml(whoName)}的不續保<small>這筆移過去後直接放進對方的不續保，${TRASH_DAYS} 天內可救回；救回時回到${escHtml(who)}</small></button>
+        <button type="button" class="btn2" data-p="replace">覆蓋對方原有的資料<small>用你這筆取代；對方原本那筆放進對方不續保，${TRASH_DAYS} 天內可救回</small></button>
         <button type="button" class="btn2" data-p="keep">兩筆都留<small>照常移過去，對方清單會有兩筆</small></button>
         <button type="button" class="btn2 dup-cancel" data-close>取消，不移了</button>
       </div>`, () => res(null));
@@ -1559,7 +1654,7 @@ async function openSort() {
     if (!(await doMove(r, m.team, toTrash, toTrash ? m.id : null))) { b.disabled = false; return; }
     if (replace) { await trashReplaced(m.id, id); OTHERS.list = OTHERS.list.filter(x => x.id !== m.id); }
     S.records = S.records.filter(x => x.id !== id);
-    toast(toTrash ? `已移到「${TEAM_LABELS[m.team]}」的垃圾桶（${TRASH_DAYS} 天內可救回）` : replace ? `已覆蓋「${TEAM_LABELS[m.team]}」原有的資料（舊的在對方垃圾桶）` : `已移到「${TEAM_LABELS[m.team]}」`);
+    toast(toTrash ? `已移到「${TEAM_LABELS[m.team]}」的不續保（${TRASH_DAYS} 天內可救回）` : replace ? `已覆蓋「${TEAM_LABELS[m.team]}」原有的資料（舊的在對方不續保）` : `已移到「${TEAM_LABELS[m.team]}」`);
     draw(); render();
   });
 }
@@ -1662,11 +1757,12 @@ async function openSettings(focus) {
       <div class="set-row"><span>使用教學<div class="muted" style="font-size:12px">80 秒影片＋一步步帶你走</div></span><span class="row"><button type="button" class="btn2 btn-sm" id="stTutVideo">看影片</button><button type="button" class="btn2 btn-sm" id="stTutTour">走一遍導覽</button></span></div>
       <div class="set-row"><span>介面版本</span><span class="row"><button type="button" class="btn btn-sm">新版</button><button type="button" class="btn2 btn-sm" id="stOld">切回舊版</button></span></div>
       <div class="set-row"><span>提醒時間（所有客戶）</span><button type="button" class="btn2 btn-sm" id="stRemind">${remindLabel(defaultRemind())} ›</button></div>
+      <div class="set-row"><span>通知樣式<div class="muted" style="font-size:12px" id="stTplTxt">${noticeTplOf("zh") || noticeTplOf("vi") ? "用你自己存的內容" : "原本的內容（在一鍵通知改完按「儲存」就能換）"}</div></span>${noticeTplOf("zh") || noticeTplOf("vi") ? '<span class="row"><button type="button" class="btn2 btn-sm" id="stTplView">看內容</button><button type="button" class="btn2 btn-sm" id="stTplReset">改回原本的</button></span>' : ""}</div>
       <div class="set-row" id="stPushRow"><span>手機推播<div class="muted" style="font-size:12px" id="stPushTxt">檢查中…</div></span><span class="row"><button type="button" class="btn2 btn-sm" id="stPushTest">測試</button><button type="button" class="btn btn-sm" id="stPush">開啟推播</button></span></div>
       ${S.teams.length > 1 ? `<div class="set-row"><span>要收到哪些客戶群的推播</span><span class="row" style="flex-wrap:wrap" id="stPushTeams">${S.teams.map(t => `<label class="row" style="font-size:13px"><input type="checkbox" value="${t}" ${ptDefault.includes(t) ? "checked" : ""}>${TEAM_LABELS[t]}</label>`).join("")}</span></div>` : ""}
       <div class="set-row"><span>推估收入比例</span><span class="row"><input class="inp" type="number" id="stRate" value="${S.rate}" style="width:80px;text-align:center">%</span></div>
       <div class="set-row"><span>AI 金鑰${S.sharedKey ? "（大家共用）" : ""}</span><button type="button" class="btn2 btn-sm" id="stKey">${apiKey() ? "更換金鑰" : "設定金鑰"}</button></div>
-      <div class="set-row"><span>資料</span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stImport">匯入</button><button type="button" class="btn2 btn-sm" id="stExport">匯出 CSV</button><button type="button" class="btn2 btn-sm" id="stTrash">垃圾桶${(S.trash || []).length ? `（${S.trash.length}）` : ""}</button><button type="button" class="btn2 btn-sm btn-ghost-red" id="stClear">清除全部</button></span></div>
+      <div class="set-row"><span>資料</span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stImport">匯入</button><button type="button" class="btn2 btn-sm" id="stExport">匯出 CSV</button><button type="button" class="btn2 btn-sm" id="stTrash">不續保${(S.trash || []).length ? `（${S.trash.length}）` : ""}</button><button type="button" class="btn2 btn-sm btn-ghost-red" id="stClear">清除全部</button></span></div>
       ${S.isOwner ? `<div class="set-row"><span>老闆專用<div class="muted" style="font-size:12px">只有你看得到</div></span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stPartners">夥伴帳號</button><button type="button" class="btn2 btn-sm" id="stStats">新舊版使用統計</button><button type="button" class="btn2 btn-sm" id="stMigrate">照片搬家（先備份）</button></span></div>` : ""}
     </div>`);
   const q = (id) => L.el.querySelector("#" + id);
@@ -1701,6 +1797,14 @@ async function openSettings(focus) {
     if (k) { try { await db.doc("config/gemini").set({ key: k, updatedAt: FV.serverTimestamp() }); S.sharedKey = k; toast("已設為大家共用的金鑰"); } catch (e) { toast("金鑰存在這台裝置（只有老闆能設共用金鑰）"); } }
   });
   q("stTrash").addEventListener("click", () => { closeLayer(L); openTrash(); });
+  if (q("stTplView")) q("stTplView").addEventListener("click", () => {
+    const t = noticeTplOf("zh") || noticeTplOf("vi");
+    const V = openLayer("modal", `${head("我的通知樣式", "黃底的地方會自動代入每位客戶的資料")}<div class="tpl-prev">${tplPreviewHtml(t)}</div><div class="modal-acts"><button type="button" class="btn" data-close>關閉</button></div>`);
+  });
+  if (q("stTplReset")) q("stTplReset").addEventListener("click", async () => {
+    if (!(await confirmBox("改回原本的通知內容？", "你存的通知樣式會刪掉，以後用系統原本的寫法。", "改回原本的", true))) return;
+    try { await setNoticeTpl("zh", ""); await setNoticeTpl("vi", ""); toast("已改回原本的通知內容"); q("stTplTxt").textContent = "原本的內容（在一鍵通知改完按「儲存」就能換）"; q("stTplView").parentNode.remove(); } catch (e) { alert("改回失敗：" + e.message); }
+  });
   q("stImport").addEventListener("click", () => { $("csvInput").value = ""; $("csvInput").click(); });
   q("stExport").addEventListener("click", () => {
     if (!S.records.length) { toast("沒有資料可以匯出"); return; }
@@ -1709,11 +1813,11 @@ async function openSettings(focus) {
   });
   q("stClear").addEventListener("click", async () => {
     const name = TEAM_LABELS[S.team];
-    if (!(await confirmBox("清除全部資料", `會把「${escHtml(name)}」全部 ${S.records.length} 筆車險資料移到垃圾桶（${TRASH_DAYS} 天內可救回）。`, "我確定要清除", true))) return;
+    if (!(await confirmBox("清除全部資料", `會把「${escHtml(name)}」全部 ${S.records.length} 筆車險資料移到不續保（${TRASH_DAYS} 天內可救回）。`, "我確定要清除", true))) return;
     if (prompt(`請輸入「${name}」確認清除`) !== name) { toast("沒有清除"); return; }
     const snap = await recordsCol.where("team", "==", S.team).get();
     for (let i = 0; i < snap.docs.length; i += 400) { const b = db.batch(); snap.docs.slice(i, i + 400).forEach(d => { if (!d.data().deletedAt) b.update(d.ref, { deletedAt: FV.serverTimestamp(), deletedBy: S.user.email }); }); await b.commit(); }
-    toast("已移到垃圾桶");
+    toast("已移到不續保");
   });
   if (q("stPartners")) q("stPartners").addEventListener("click", () => { closeLayer(L); openPartners(); });
   if (q("stStats")) q("stStats").addEventListener("click", () => openStats());
