@@ -387,6 +387,7 @@ function renderTerm() {
   $("fVTag").textContent = vt; $("fVTag").className = "term-tag" + (short ? " short" : "");
   const ctl = termLabel(cf, ct);
   $("fCTag").textContent = [ctl, has ? "" : "沒跟我們買，日期要自己填"].filter(Boolean).join("・");
+  $("fCCoWrap").classList.toggle("hidden", has);
   const st = $("fTermSt");
   let html = "", cls = "";
   if (ct && ve) {
@@ -399,6 +400,14 @@ function renderTerm() {
     } else { cls = "info"; html = `強制險比任意險晚到期（${fmtYMD(ct)}），任意險到期時再一起切齊。`; }
   } else if (al && !has && !ct && vs) { cls = "info"; html = "填上強制險到期日，任意險到期日就會自動切齊。"; }
   st.className = "term-st" + (html ? " " + cls : " hidden"); st.innerHTML = html;
+}
+// 強制險在別家買：記下是哪一家（跟我們買就不用填）
+function compCoInput() { const v = $("fCCo").value.trim(); return $("fHasComp").checked || !v ? "" : cleanCompany(v); }
+// 舊資料把它寫在備註裡（例如「強制險：旺旺友聯」），編輯時先幫忙帶進欄位
+function compCoOf(r) {
+  if (r.compulsoryCompany) return r.compulsoryCompany;
+  const m = /強制險?\s*[:：]\s*([^\s,，、;；()（）]+)/.exec(r.note || "");
+  return m && !/^(有|無|沒|未|含|已)/.test(m[1]) ? cleanCompany(m[1]) : "";
 }
 function setComp(st) { $("fHasComp").checked = !!st.has; $("fAligned").checked = !!st.aligned; renderTerm(); }
 // 把一組日期帶進表單（AI 讀到的、或舊資料），然後自動補齊其他日期
@@ -494,7 +503,7 @@ $("entryForm").addEventListener("submit", async (e) => {
   if (!v.clientName || (!pros && (!v.plateNumber || !v.startDate))) { toast(pros ? "姓名要填" : "姓名、車牌、起保日要填"); return; }
   const term = termForSave(v.startDate);
   if (term.endDate && v.startDate && term.endDate <= v.startDate) { toast("任意險到期日要在起保日之後"); return; }
-  const data = { ...v, expiryDate: v.startDate, premium: v.fee, ...term, ...compFields($("fHasComp").checked, $("fAligned").checked, term.compulsoryTo), note: $("fNote").value.trim(), prospect: pros };
+  const data = { ...v, expiryDate: v.startDate, premium: v.fee, ...term, ...compFields($("fHasComp").checked, $("fAligned").checked, term.compulsoryTo), compulsoryCompany: compCoInput(), note: $("fNote").value.trim(), prospect: pros };
   $("formSaveBtn").disabled = true;
   try {
     if (FORM.mode === "edit") {
@@ -599,7 +608,7 @@ function editRecord(id) {
   FORM.mode = "edit"; FORM.editId = id; FORM.photos = []; FORM.photosChanged = false;
   setField("clientName", r.clientName); setField("plateNumber", r.plateNumber); setField("company", r.company);
   setField("startDate", r.startDate || r.expiryDate); setField("fee", recordFee(r) || ""); $("fType").value = isCar(r) ? "汽車 🚗" : "機車 🛵";
-  setComp(compState(r)); setTerm(recordTerm(r)); $("fNote").value = r.note || r.coverageDetails || ""; $("fProspect").checked = !!r.prospect; renderPros();
+  setComp(compState(r)); setTerm(recordTerm(r)); $("fCCo").value = compState(r).has ? "" : compCoOf(r); $("fNote").value = r.note || r.coverageDetails || ""; $("fProspect").checked = !!r.prospect; renderPros();
   $("formTitle").textContent = `編輯：${r.clientName || ""}`; $("formCancelBtn").textContent = "取消"; $("formSaveBtn").textContent = "更新儲存";
   $("fPhotosWrap").classList.remove("hidden");
   if (photoCountOf(r)) $("fPhotos").innerHTML = '<span class="muted" style="font-size:12px">照片載入中…</span>'; else renderFormPhotos();
@@ -1088,7 +1097,7 @@ function tabCoverage(body, r, opts) {
   opts = opts || {};
   const cov = r.coverage || {}, cs = compState(r), n = coverageCount(cov);
   const ce = compEnd(r);
-  const compTxt = `強制險：${cs.has ? "有" : "未含"}（${cs.aligned ? "已切齊" : "未切齊"}${ce && ce !== policyEnd(r) ? "，" + fmtRocMD(ce) + " 到期" : ""}）`;
+  const compTxt = `強制險：${cs.has ? "有" : r.compulsoryCompany ? `在${r.compulsoryCompany}買` : "未含"}（${cs.aligned ? "已切齊" : "未切齊"}${ce && ce !== policyEnd(r) ? "，" + fmtRocMD(ce) + " 到期" : ""}）`;
   const again = () => { if (DR && DR.id === r.id && DR.tab === "coverage") tabCoverage(body, r, opts.next || {}); };
   body.onclick = null;
   // 自動讀取：沒有投保內容、有照片、這組照片還沒讀過
@@ -1214,7 +1223,7 @@ function tabLog(body, r) {
     <label>最近一次通知<span class="muted">${t(r.notifiedAt)}${notifiedThisTerm(r) ? "（這期已通知）" : ""}</span></label>
     <label>客戶點開繳費連結<span class="muted">${t(r.payLinkOpenedAt)}</span></label>
     <label>任意險<span class="muted">${dueDate(r) ? `${fmtYMD(dueDate(r))} → ${fmtYMD(policyEnd(r))}${r.endDate ? "" : "（一年期）"}` : "—"}</span></label>
-    <label>強制險<span class="muted">${r.compulsoryTo ? `${fmtYMD(r.compulsoryFrom) || "—"} → ${fmtYMD(r.compulsoryTo)}` : compEnd(r) ? `${fmtYMD(compEnd(r))} 到期` : "—"}</span></label>
+    <label>強制險<span class="muted">${r.compulsoryTo ? `${fmtYMD(r.compulsoryFrom) || "—"} → ${fmtYMD(r.compulsoryTo)}` : compEnd(r) ? `${fmtYMD(compEnd(r))} 到期` : "—"}${!compState(r).has && r.compulsoryCompany ? `（${escHtml(r.compulsoryCompany)}）` : ""}</span></label>
     <label>客戶群<span class="muted">${TEAM_LABELS[r.team] || r.team || "—"}</span></label></div>
     <div class="sec">備註</div><div style="font-size:14px;color:#cbd5e1;white-space:pre-wrap">${escHtml(r.note || r.coverageDetails || "（沒有備註）")}</div>`;
 }
