@@ -1754,7 +1754,6 @@ function pushTeamsDefault() {
 
 // ---------- 選單與設定 ----------
 $("settingsBtn").addEventListener("click", () => openSettings());
-$("backOldBtn").addEventListener("click", openSwitchBack);
 async function openSettings(focus) {
   const u = S.user; if (!u) return;
   const ptDefault = pushTeamsDefault();
@@ -1764,7 +1763,6 @@ async function openSettings(focus) {
     <div>
       ${S.teams.length > 1 ? `<div class="set-row"><span>目前客戶群</span><select class="inp" id="stTeam" style="width:200px">${S.teams.map(t => `<option value="${t}" ${t === S.team ? "selected" : ""}>${TEAM_LABELS[t]}</option>`).join("")}</select></div>` : ""}
       <div class="set-row"><span>使用教學<div class="muted" style="font-size:12px">80 秒影片＋一步步帶你走</div></span><span class="row"><button type="button" class="btn2 btn-sm" id="stTutVideo">看影片</button><button type="button" class="btn2 btn-sm" id="stTutTour">走一遍導覽</button><button type="button" class="btn2 btn-sm" id="stNews">本次更新</button></span></div>
-      <div class="set-row"><span>介面版本</span><span class="row"><button type="button" class="btn btn-sm">新版</button><button type="button" class="btn2 btn-sm" id="stOld">切回舊版</button></span></div>
       <div class="set-row"><span>提醒時間（所有客戶）</span><button type="button" class="btn2 btn-sm" id="stRemind">${remindLabel(defaultRemind())} ›</button></div>
       <div class="set-row"><span>通知樣式<div class="muted" style="font-size:12px" id="stTplTxt">${noticeTplOf("zh") || noticeTplOf("vi") ? "用你自己存的內容" : "原本的內容（在一鍵通知改完按「儲存」就能換）"}</div></span>${noticeTplOf("zh") || noticeTplOf("vi") ? '<span class="row"><button type="button" class="btn2 btn-sm" id="stTplView">看內容</button><button type="button" class="btn2 btn-sm" id="stTplReset">改回原本的</button></span>' : ""}</div>
       <div class="set-row" id="stPushRow"><span>手機推播<div class="muted" style="font-size:12px" id="stPushTxt">檢查中…</div></span><span class="row"><button type="button" class="btn2 btn-sm" id="stPushTest">測試</button><button type="button" class="btn btn-sm" id="stPush">開啟推播</button></span></div>
@@ -1777,7 +1775,6 @@ async function openSettings(focus) {
   const q = (id) => L.el.querySelector("#" + id);
   q("stLogout").addEventListener("click", async () => { if (await confirmBox("登出", "確定要登出嗎？", "登出")) { closeLayer(L); auth.signOut(); } });
   if (q("stTeam")) q("stTeam").addEventListener("change", (e) => switchTeam(e.target.value));
-  q("stOld").addEventListener("click", () => { closeLayer(L); openSwitchBack(); });
   q("stTutVideo").addEventListener("click", () => { closeLayer(L); if (window.openTutorial) window.openTutorial(); });
   q("stNews").addEventListener("click", () => { closeLayer(L); if (window.openNews) window.openNews(); });
   q("stTutTour").addEventListener("click", () => { closeLayer(L); if (window.startTour) window.startTour(); });
@@ -1898,22 +1895,6 @@ function openLightbox(list, idx) {
   });
 }
 
-// ---------- 切回舊版 ----------
-function openSwitchBack() {
-  const reasons = ["找不到功能", "不習慣", "比較慢", "有錯誤", "其他"]; const sel = new Set();
-  const L = openLayer("modal", `${head("要切回舊版嗎？", "資料兩邊共用，隨時可以再換回新版")}
-    <div class="muted" style="font-size:13px">可以告訴我們原因（選填），幫助改善新版：</div>
-    <div class="row" style="flex-wrap:wrap" id="sbR">${reasons.map(r => `<button type="button" class="pill" data-r="${r}">${r}</button>`).join("")}</div>
-    <input class="inp" id="sbNote" placeholder="想說的話（選填）">
-    <div class="modal-acts"><button type="button" class="btn2" data-close>留在新版</button><button type="button" class="btn" id="sbGo">切回舊版</button></div>`);
-  L.el.querySelector("#sbR").addEventListener("click", (e) => { const b = e.target.closest("[data-r]"); if (!b) return; sel.has(b.dataset.r) ? sel.delete(b.dataset.r) : sel.add(b.dataset.r); b.classList.toggle("on"); });
-  L.el.querySelector("#sbGo").addEventListener("click", async () => {
-    L.el.querySelector("#sbGo").disabled = true;
-    await UISwitch.savePref("old", { reasons: [...sel], note: L.el.querySelector("#sbNote").value.trim() });
-    UISwitch.go("old");
-  });
-}
-
 // ---------- 新舊版使用統計（老闆） ----------
 // ---------- 老闆專用：照片搬家（一次性）----------
 // 1) 把所有客戶群的完整資料（含照片）下載成 JSON 存在這台電腦 2) 後台逐筆備份並把照片搬到 recordPhotos
@@ -1986,13 +1967,8 @@ async function openStats(days) {
       </div>
       <div class="tbl-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>夥伴</th><th>目前用</th><th>新版開啟</th><th>舊版開啟</th><th>AI 讀取</th><th>回舊版原因</th></tr></thead><tbody>
       ${rows.length ? rows.map(p => `<tr><td style="font-weight:700">${escHtml(p.name)}</td><td>${p.ui ? `<span class="chip ${p.ui === "new" ? "chip-blue" : "chip-gray"}">${p.ui === "new" ? "新版" : "舊版"}</span>` : '<span class="muted">還沒選</span>'}</td><td>${p.newN}</td><td>${p.oldN}</td><td>${p.ai ? `${p.ai} 張 · ${(p.ms / p.ai / 1000).toFixed(1)} 秒` : "—"}</td><td class="muted">${escHtml(p.reasons.join("；") || "—")}</td></tr>`).join("") : '<tr><td colspan="6" class="muted">還沒有紀錄</td></tr>'}
-      </tbody></table></div>
-      <div class="set-row"><span>讓夥伴在舊版看到「試用新版」<div class="muted" style="font-size:12px">關著的時候只有你看得到</div></span><label class="tog"><input type="checkbox" id="stTrial" ${cfg.trial ? "checked" : ""}><span class="track"></span></label></div>
-      <div class="set-row"><span>預設用新版<div class="muted" style="font-size:12px">還沒選過的人登入會直接進新版；自己選了舊版的人照舊</div></span><label class="tog"><input type="checkbox" id="stDefault" ${cfg.default !== "old" ? "checked" : ""}><span class="track"></span></label></div>`;
+      </tbody></table></div>`;
     body.querySelector("#stDays").addEventListener("click", (e) => { const b = e.target.closest("[data-d]"); if (b) { closeLayer(L); openStats(Number(b.dataset.d)); } });
-    const saveCfg = async (patch) => { try { await db.doc("config/ui").set(patch, { merge: true }); toast("已更新"); } catch (e) { alert("儲存失敗：" + e.message); } };
-    body.querySelector("#stTrial").addEventListener("change", (e) => saveCfg({ trial: e.target.checked }));
-    body.querySelector("#stDefault").addEventListener("change", (e) => saveCfg({ default: e.target.checked ? "new" : "old" }));
   } catch (e) {
     body.textContent = "讀取失敗：" + e.message + "（如果是權限問題，代表資料庫規則還沒更新）";
   }
