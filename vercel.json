@@ -1,4 +1,16 @@
 {
+  "redirects": [
+    {
+      "source": "/",
+      "destination": "/v2/",
+      "permanent": false
+    },
+    {
+      "source": "/index.html",
+      "destination": "/v2/",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/p/:code",
