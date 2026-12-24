@@ -73,7 +73,8 @@ $("loginBtn").addEventListener("click", async () => {
 auth.getRedirectResult().catch(err => { $("loginMsg").textContent = "登入失敗：" + (err.message || err.code); });
 auth.onAuthStateChanged(async (u) => {
   S.user = u;
-  if (!u) { stopSync(); S.records = []; render(); $("login").classList.remove("hidden"); return; }
+  if (!u) { stopSync(); S.records = []; S.trash = []; S.teams = []; render(); $("login").classList.remove("hidden"); return; }
+  if (await dropOthersCache(u)) return;
   $("login").classList.add("hidden"); $("loginBtn").disabled = false;
   S.isOwner = u.email === OWNER_EMAIL;
   loadSharedKey();
@@ -81,14 +82,15 @@ auth.onAuthStateChanged(async (u) => {
   const accessP = loadAccess();
   // 先用這台裝置記住的客戶群直接開始讀資料，權限檢查在背景跑完再更正
   let saved = null, known = null;
-  try { saved = localStorage.getItem("CAR_TEAM"); known = JSON.parse(localStorage.getItem("CAR_TEAMS_" + u.uid) || "null"); } catch (e) {}
+  try { saved = localStorage.getItem("CAR_TEAM"); known = JSON.parse(localStorage.getItem("CAR_TEAMS2_" + u.uid) || "null"); } catch (e) {}
   const fast = Array.isArray(known) && known.includes(saved);
   if (fast) { setTeams(known); switchTeam(saved); }
   await accessP;
-  const teams = await detectTeams();
   if (S.user !== u) return;
+  const teams = allowedTeams(u.email) || known;
+  if (!teams) { $("login").classList.remove("hidden"); $("loginMsg").textContent = "網路不穩，暫時讀不到你的權限。請確認網路後重新整理。"; return; }
   if (!teams.length) { stopSync(); S.records = []; render(); $("loginMsg").textContent = `此帳號（${u.email}）沒有使用權限，請聯絡管理者開通。`; auth.signOut(); return; }
-  try { localStorage.setItem("CAR_TEAMS_" + u.uid, JSON.stringify(teams)); } catch (e) {}
+  try { localStorage.setItem("CAR_TEAMS2_" + u.uid, JSON.stringify(teams)); } catch (e) {}
   setTeams(teams);
   if (!fast || !teams.includes(S.team)) switchTeam(teams.includes(saved) ? saved : teams[0]);
 });
@@ -99,19 +101,47 @@ function setTeams(teams) {
   sel.classList.toggle("hidden", teams.length < 2);
   if (teams.includes(S.team)) sel.value = S.team;
 }
-async function detectTeams() {
-  const ok = [];
-  await Promise.all(Object.keys(TEAM_LABELS).map(async t => { try { await recordsCol.where("team", "==", t).limit(1).get(); ok.push(t); } catch (e) {} }));
-  return Object.keys(TEAM_LABELS).filter(t => ok.includes(t));
+// 這個帳號能看哪些客戶群：照夥伴名單判斷，與資料庫規則、每日推播同一份。
+// 不能用「試讀看看有沒有被擋」判斷：網路不穩時 Firestore 會改回傳手機暫存的空結果而不報錯，看起來就像每一群都有權限。
+// 回傳 null＝名單讀不到、內建名單也沒有這個人，無法判斷。
+function allowedTeams(email) {
+  if (S.isOwner) return Object.keys(TEAM_LABELS);
+  const a = S.access || builtinAccess(), mine = (a.members || {})[String(email || "").toLowerCase()] || [];
+  const ok = Object.keys(TEAM_LABELS).filter(t => mine.includes(t) && a.teams[t] && a.teams[t].active !== false);
+  return ok.length || S.access || S.accessDenied ? ok : null;
+}
+// 同一台裝置換人登入：先清掉上一個人留在裝置裡的客戶資料，再重新載入
+async function dropOthersCache(u) {
+  let other = false;
+  try {
+    const last = localStorage.getItem("CAR_CACHE_UID");
+    const old = Object.keys(localStorage).filter(k => /^CAR_TEAMS2?_/.test(k) && !k.endsWith("_" + u.uid));
+    other = last ? last !== u.uid : old.length > 0;
+    old.forEach(k => localStorage.removeItem(k));
+    localStorage.setItem("CAR_CACHE_UID", u.uid);
+  } catch (e) { return false; }
+  if (!other) return false;
+  await clearLocalData(); location.reload();
+  return true;
+}
+async function clearLocalData() {
+  stopSync();
+  try { await db.terminate(); await db.clearPersistence(); } catch (e) { /* 另一個分頁還開著時清不掉 */ }
+}
+async function doLogout() {
+  const synced = await Promise.race([db.waitForPendingWrites().then(() => true, () => false), new Promise(r => setTimeout(() => r(false), 4000))]);
+  if (!synced && !(await confirmBox("還有資料沒上傳", "網路不穩，剛才的修改可能還沒存到雲端，現在登出會遺失。", "仍要登出", true))) return;
+  await auth.signOut(); await clearLocalData(); location.reload();
 }
 // 夥伴名單（config/access）：老闆第一次登入時，若資料庫還沒有名單，就用程式內建的現有夥伴建一份
 async function loadAccess() {
+  S.access = null; S.accessDenied = false;
   try {
     const ref = db.doc("config/access"), d = await ref.get();
     let a = d.exists ? d.data() : null;
     if (!a && S.isOwner) { a = builtinAccess(); await ref.set(Object.assign({}, a, { updatedAt: FV.serverTimestamp() })); }
     if (a) { S.access = a; applyAccess(a); try { localStorage.setItem("CAR_ACCESS", JSON.stringify({ teams: a.teams, names: a.names })); } catch (e) {} }
-  } catch (e) { /* 規則還沒開放或沒有權限：沿用內建名單 */ }
+  } catch (e) { S.accessDenied = e.code === "permission-denied"; /* 讀不到名單：沿用內建名單 */ }
 }
 async function loadSharedKey() { try { const d = await db.doc("config/gemini").get(); if (d.exists && d.data().key) S.sharedKey = d.data().key; } catch (e) {} }
 async function loadPrefs() {
@@ -129,7 +159,7 @@ function switchTeam(t) {
     const all = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     S.records = all.filter(r => !r.deletedAt); S.trash = all.filter(r => r.deletedAt);
     render(); refreshOpenDrawer();
-  }, err => { toast("資料讀取失敗：" + (err.message || "")); });
+  }, err => { S.records = []; S.trash = []; render(); toast("資料讀取失敗：" + (err.message || "")); });
 }
 function stopSync() { if (S.unsub) { S.unsub(); S.unsub = null; } }
 
@@ -1748,7 +1778,7 @@ async function testPush() {
   if (r.sent) toast(`已送出測試推播到 ${r.sent} 台裝置`); else alert("測試推播失敗：" + (r.error || "沒有已開啟推播的裝置"));
 }
 function pushTeamsDefault() {
-  try { const v = JSON.parse(localStorage.getItem("CAR_PUSH_TEAMS") || "null"); if (Array.isArray(v) && v.length) return v; } catch (e) {}
+  try { const v = JSON.parse(localStorage.getItem("CAR_PUSH_TEAMS") || "null"); const mine = Array.isArray(v) ? v.filter(t => S.teams.includes(t)) : []; if (mine.length) return mine; } catch (e) {}
   return S.isOwner ? ["beetle"] : S.teams.slice();
 }
 
@@ -1773,7 +1803,7 @@ async function openSettings(focus) {
       ${S.isOwner ? `<div class="set-row"><span>老闆專用<div class="muted" style="font-size:12px">只有你看得到</div></span><span class="row" style="flex-wrap:wrap"><button type="button" class="btn2 btn-sm" id="stPartners">夥伴帳號</button><button type="button" class="btn2 btn-sm" id="stStats">新舊版使用統計</button><button type="button" class="btn2 btn-sm" id="stMigrate">照片搬家（先備份）</button></span></div>` : ""}
     </div>`);
   const q = (id) => L.el.querySelector("#" + id);
-  q("stLogout").addEventListener("click", async () => { if (await confirmBox("登出", "確定要登出嗎？", "登出")) { closeLayer(L); auth.signOut(); } });
+  q("stLogout").addEventListener("click", async () => { if (await confirmBox("登出", "確定要登出嗎？", "登出")) { closeLayer(L); doLogout(); } });
   if (q("stTeam")) q("stTeam").addEventListener("change", (e) => switchTeam(e.target.value));
   q("stTutVideo").addEventListener("click", () => { closeLayer(L); if (window.openTutorial) window.openTutorial(); });
   q("stNews").addEventListener("click", () => { closeLayer(L); if (window.openNews) window.openNews(); });
