@@ -13,7 +13,7 @@
 <link rel="icon" href="/v2/icon-192.png">
 <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-<link rel="stylesheet" href="/v2/app.css?v=18">
+<link rel="stylesheet" href="/v2/app.css?v=19">
 </head>
 <body>
 <div class="wrap" id="app">
@@ -75,9 +75,10 @@
         <div class="term-h"><b>強制險</b><span class="comp-row">
           <label class="tog tog-sm"><input type="checkbox" id="fHasComp" checked><span class="track"></span>含強制險</label>
           <label class="tog tog-sm"><input type="checkbox" id="fAligned" checked><span class="track"></span>切齊強制險</label>
+          <label class="tog tog-sm" title="只有強制險，沒有任意險"><input type="checkbox" id="fOnly"><span class="track"></span>單強</label>
         </span></div>
         <div class="term-2">
-          <label class="field" data-f="compFrom"><span>起保日</span><input class="inp" type="date" id="fCFrom"></label>
+          <label class="field" data-f="compFrom"><span id="fCFromLbl">起保日</span><input class="inp" type="date" id="fCFrom"></label>
           <label class="field" data-f="compTo"><span>到期日</span><input class="inp" type="date" id="fCTo"></label>
         </div>
         <datalist id="coList"><option value="富邦"><option value="國泰"><option value="新安東京海上"><option value="新光"><option value="和泰"><option value="明台"><option value="泰安"><option value="旺旺友聯"><option value="華南"><option value="第一"><option value="兆豐"><option value="台灣產物"><option value="南山"><option value="安達"><option value="中國信託"></datalist>
@@ -122,6 +123,7 @@
     <button type="button" class="pill" data-veh="moto">機車</button>
     <button type="button" class="pill" data-veh="car">汽車</button>
     <button type="button" class="pill pros-pill" id="prosPill">潛在客戶 <span id="prosN">0</span></button>
+    <button type="button" class="pill pros-pill" id="onlyPill" title="只有強制險的客戶">單強 <span id="onlyN">0</span></button>
     <span style="flex:1"></span>
     <span class="muted desk-only" style="font-size:13px" id="filterNote"></span>
   </div>
@@ -157,10 +159,10 @@
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
-<script src="/v2/lib.js?v=11"></script>
+<script src="/v2/lib.js?v=12"></script>
 <script src="/v2/pay.js?v=7"></script>
 <script src="/ui-switch.js?v=5"></script>
-<script src="/v2/app.js?v=31"></script>
+<script src="/v2/app.js?v=32"></script>
 <script src="/v2/partners.js?v=1"></script>
 <script src="/v2/tour.js?v=3"></script>
 <script src="/v2/news.js?v=2"></script>

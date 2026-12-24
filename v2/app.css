@@ -559,3 +559,17 @@ body.scroll-lock { position: fixed; left: 0; right: 0; overflow: hidden; }
 /* 手機的建檔表單是全螢幕（z-index 55），這個提示要蓋在它上面 */
 .overlay.over-sheet { z-index: 57; }
 .modal.over-sheet { z-index: 58; }
+
+/* ---------- 單強（只有強制險）：三個開關排同一行，開了就關掉任意險效期 ---------- */
+.comp-tag { font-size: 12px; font-weight: 700; color: #7dd3fc; background: rgba(56,189,248,.14); border: 1px solid rgba(125,211,252,.45); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.comp-only #fTerm .term-box:first-child, .comp-only #fTermSt, .comp-only .comp-row .tog:not(:last-child) { display: none; }
+#fCompBox .term-h { flex-wrap: nowrap; gap: 6px; }
+#fCompBox .term-h b { white-space: nowrap; }
+#fCompBox .comp-row { display: flex; flex-wrap: nowrap; gap: 8px; }
+#fCompBox .tog { gap: 4px; white-space: nowrap; }
+#fCompBox .tog .track { width: 30px; height: 18px; }
+#fCompBox .tog .track::after { width: 12px; height: 12px; }
+#fCompBox .tog input:checked + .track::after { left: 15px; }
+.list-bar .pill { white-space: nowrap; flex: none; }
+@media (max-width: 600px) { .list-bar { gap: 13px; } }
+@media (max-width: 380px) { #fCompBox .tog { font-size: 12px; gap: 3px; } #fCompBox .comp-row { gap: 6px; } }
