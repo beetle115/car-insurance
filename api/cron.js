@@ -1,5 +1,5 @@
 // 每天早上（台灣時間 9 點左右）由 Vercel Cron 呼叫：依每筆的提醒設定推播
-import { admin, vapid, push, teamsOf, loadAccess, taipeiToday, daysLeft, dueText, compText, compFirst, isPaid } from "./_shared.js";
+import { admin, vapid, push, teamsOf, loadAccess, taipeiToday, daysLeft, dueText, compText, compFirst, isPaid, isHome } from "./_shared.js";
 
 export default async function handler(req, res) {
   const secret = process.env.CRON_SECRET;
@@ -54,10 +54,10 @@ export default async function handler(req, res) {
       if (hits.length === 1) {
         const { r, n } = hits[0];
         const fee = Number(r.fee || r.premium || 0);
-        payload = { title: `${hits[0].comp ? compText(n) : dueText(n)}：${r.clientName || ""} ${r.plateNumber || ""}`, body: `${r.company || ""}${fee ? ` · NT$${fee.toLocaleString()}` : ""} · 點開傳續保通知`, url: `/v2/?r=${r.id}`, tag: "due-" + today };
+        payload = { title: `${isHome(r) ? "家庭責任險" : ""}${hits[0].comp ? compText(n) : dueText(n)}：${r.clientName || ""} ${r.plateNumber || ""}`, body: `${r.company || ""}${fee ? ` · NT$${fee.toLocaleString()}` : ""} · 點開傳續保通知`, url: `/v2/?r=${r.id}`, tag: "due-" + today };
       } else {
-        const names = hits.slice(0, 3).map(h => `${h.r.clientName || h.r.plateNumber}（${h.comp ? compText(h.n) : dueText(h.n)}）`).join("、");
-        payload = { title: `今天有 ${hits.length} 件車險要提醒`, body: names + (hits.length > 3 ? ` 等 ${hits.length} 件` : "") + " · 點開看清單", url: "/v2/", tag: "due-" + today };
+        const names = hits.slice(0, 3).map(h => `${h.r.clientName || h.r.plateNumber}（${isHome(h.r) ? "家庭責任險" : ""}${h.comp ? compText(h.n) : dueText(h.n)}）`).join("、");
+        payload = { title: `今天有 ${hits.length} 件${hits.some(h => isHome(h.r)) ? "保單" : "車險"}要提醒`, body: names + (hits.length > 3 ? ` 等 ${hits.length} 件` : "") + " · 點開看清單", url: "/v2/", tag: "due-" + today };
       }
       if (await push(s, payload)) sent++;
     }

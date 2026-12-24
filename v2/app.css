@@ -548,3 +548,14 @@ body.scroll-lock { position: fixed; left: 0; right: 0; overflow: hidden; }
 .news-list { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.6; }
 .news-list b { display: block; color: #fff; }
 .news-list span { color: var(--soft); font-size: 13px; }
+
+/* ---------- 家庭責任險（掛在車牌下、自己一張單） ---------- */
+.home-tag { font-size: 12px; font-weight: 700; color: #fcd34d; background: rgba(245,158,11,.14); border: 1px solid rgba(251,191,36,.5); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.rec .r2 .vic.home { color: #fcd34d; }
+.home-note { border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.6; color: #fde68a; background: rgba(245,158,11,.12); border: 1px solid rgba(251,191,36,.35); }
+.home-note b { color: #fff; }
+.home-p { font-size: 14px; line-height: 1.7; color: #cbd5e1; }
+.home-mode #fCompBox, .home-mode #fTermSt, .doc-mode #fHomeRow { display: none; }
+/* 手機的建檔表單是全螢幕（z-index 55），這個提示要蓋在它上面 */
+.overlay.over-sheet { z-index: 57; }
+.modal.over-sheet { z-index: 58; }
