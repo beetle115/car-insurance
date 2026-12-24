@@ -117,6 +117,8 @@ export function daysLeft(r, today) {
   const n = days(today, d), c = compFirst(r, today);
   return c !== null && c < n ? c : n;
 }
+// 家庭責任險（掛在車牌下、自己一張單）
+export function isHome(r) { return !!r && r.policyKind === "home"; }
 export function remindOf(r) { return Array.isArray(r.remind) && r.remind.length ? r.remind : [1]; }
 export function compText(n) { return n === 0 ? "強制險今天到期" : n < 0 ? `強制險已過期 ${-n} 天` : `強制險 ${n} 天後到期`; }
 export function dueText(n) { return n === 0 ? "今天起保" : n === 1 ? "明天起保" : n < 0 ? `已過起保日 ${-n} 天` : `${n} 天後起保`; }

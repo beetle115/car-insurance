@@ -168,7 +168,7 @@ function filtered() {
   const q = S.search.trim().toLowerCase();
   const today = todayIso();
   return S.records.filter(r => {
-    if (q && ![r.clientName, r.plateNumber, r.company, normPlate(r.plateNumber), r.note].some(v => (v || "").toLowerCase().includes(q))) return false;
+    if (q && ![r.clientName, r.plateNumber, r.company, normPlate(r.plateNumber), r.note, isHome(r) ? HOME_NAME : ""].some(v => (v || "").toLowerCase().includes(q))) return false;
     if (S.pros && !r.prospect) return false;
     if (S.veh === "car" && !isCar(r)) return false;
     if (S.veh === "moto" && isCar(r)) return false;
@@ -230,7 +230,10 @@ const VEH_SVG = {
   car: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16v-5l2-5h10l2 5v5"/><rect x="3" y="11" width="18" height="5" rx="1.5"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/></svg>',
   moto: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="17" r="2.5"/><circle cx="18.5" cy="17" r="2.5"/><path d="M8 17h7l3-6h-4"/><path d="M14 6h2l2 5"/><path d="M5.5 14.5L8 11h5"/></svg>'
 };
-function vehIcon(r) { const car = isCar(r); return `<span class="vic" title="${car ? "汽車" : "機車"}" aria-label="${car ? "汽車" : "機車"}">${car ? VEH_SVG.car : VEH_SVG.moto}</span>`; }
+const HOME_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5L12 4l9 7.5"/><path d="M5.5 9.8V20h13V9.8"/><path d="M12 17.2l-2.6-2.5a1.6 1.6 0 0 1 2.6-1.8 1.6 1.6 0 0 1 2.6 1.8z"/></svg>';
+function homeTag(r) { return isHome(r) ? '<span class="home-tag">家庭責任</span>' : ""; }
+function vehName(r) { const v = isCar(r) ? "汽車" : "機車"; return isHome(r) ? `${HOME_NAME}（${v}）` : v; }
+function vehIcon(r) { if (isHome(r)) return `<span class="vic home" title="${vehName(r)}" aria-label="${vehName(r)}">${HOME_SVG}</span>`; const car = isCar(r); return `<span class="vic" title="${car ? "汽車" : "機車"}" aria-label="${car ? "汽車" : "機車"}">${car ? VEH_SVG.car : VEH_SVG.moto}</span>`; }
 const CO_BADGE = [[/富邦/, "富", "#0e7c86"], [/國泰/, "國", "#16a34a"], [/新安|東京海上/, "東", "#be123c"], [/新光/, "新", "#d9363e"], [/和泰/, "和", "#ea580c"], [/明台/, "明", "#2563eb"], [/泰安/, "泰", "#7c3aed"], [/旺旺|友聯/, "旺", "#e11d48"], [/華南/, "華", "#0891b2"], [/第一/, "一", "#0d9488"], [/兆豐/, "兆", "#b45309"], [/台灣產|臺灣產|台產|臺產/, "台", "#4f46e5"], [/南山/, "南", "#65a30d"], [/安達/, "達", "#475569"], [/中國信託|中信/, "中", "#15803d"]];
 function coBadge(c) {
   c = (c || "").trim();
@@ -256,7 +259,7 @@ function recRow(r, today) {
   const notified = notifiedThisTerm(r) ? `<span class="nt">已通知</span>` : "";
   const ph = photoCountOf(r), cov = r.coverageCount || coverageCount(r.coverage);
   return `<article class="rec" data-id="${r.id}" style="--u:${u}">
-    <div class="r1"><span class="name">${escHtml(r.clientName || "（無姓名）")}</span>${r.plateNumber ? `<span class="plate">${escHtml(r.plateNumber)}</span>` : ""}${r.prospect ? '<span class="pros">潛在客戶</span>' : ""}${warn}<span class="status">${status}</span></div>
+    <div class="r1"><span class="name">${escHtml(r.clientName || "（無姓名）")}</span>${r.plateNumber ? `<span class="plate">${escHtml(r.plateNumber)}</span>` : ""}${r.prospect ? '<span class="pros">潛在客戶</span>' : ""}${homeTag(r)}${warn}<span class="status">${status}</span></div>
     <div class="r2">${vehIcon(r)}${coBadge(r.company)}<span>起保 <span class="d">${fmtYMD(due) || "—"}</span></span>${cEnd && cEnd !== end ? `<span class="comp-d">強制到期 <span class="d">${fmtYMD(cEnd)}</span></span>` : ""}${notified}${noteHit(r)}</div>
     <div class="acts">
       <button type="button" class="a-notice" data-act="notice">${ICON.msg}通知</button>
@@ -466,10 +469,50 @@ function showBuildSheet(on) {
 }
 $("formCloseBtn").addEventListener("click", () => { showBuildSheet(false); });
 
+// 險種：開「家庭責任險」就只留一組日期，比對也只跟家庭責任險比
+function setHome(on) {
+  $("fHome").checked = !!on; $("entryForm").classList.toggle("home-mode", !!on);
+  $("fVTitle").textContent = on ? HOME_NAME : "任意險"; $("fHomeTag").classList.toggle("hidden", !on);
+}
+$("fHome").addEventListener("change", () => {
+  setHome($("fHome").checked);
+  if (FORM.mode !== "ai" || !FORM.item) return;
+  FORM.item.homeChoice = $("fHome").checked; FORM.item.homeManual = true; FORM.locked = false; refreshMatch();
+});
+// AI 讀完（含加拍的頁面）後判斷險種；自己選過就照自己選的
+function applyKind(it) {
+  if (!it || it.kind === "doc" || !it.parsed) return;
+  // 加拍的頁面上有車險項目 → 同一張單有車險，當車險（除非自己切過開關）
+  const carPage = !it.homeManual && (it.extra || []).some(x => Object.keys(x.coverage || {}).some(k => k !== "home" && k !== "other"));
+  const auto = it.homeChoice === undefined, on = carPage ? false : auto ? detectHome(it.parsed, itemCoverage(it)) : it.homeChoice;
+  if (on !== $("fHome").checked) { setHome(on); FORM.locked = false; }
+  if (auto && on && !(it.extra || []).some(x => !x.coverage)) askHome(it);
+}
+// 同車牌的車險（家庭責任險建單時，用來說明那張不會被動到）
+function sameCarRecord() { return S.records.find(r => dueDate(r) && samePolicy(r, { plateNumber: $("fPlate").value })); }
+function recBrief(r) { return [r.company, recordFee(r) ? `NT$${recordFee(r).toLocaleString()}` : ""].filter(Boolean).map(escHtml).join("，"); }
+function askHome(it) {
+  if (it.homeAsked) return;
+  it.homeAsked = true;
+  const plate = $("fPlate").value, name = $("fName").value, car = sameCarRecord(), old = findMatchedRecord(S.records, plate, name, true);
+  const chips = coverageChips(itemCoverage(it));
+  const L = openLayer("modal", `${head(`這張是${HOME_NAME}`, [name, plate].filter(Boolean).map(escHtml).join(" · "))}
+    <div class="home-note">讀到的投保內容：${chips.length ? chips.join("、") : HOME_NAME}</div>
+    ${car ? `<div class="home-p">這位客戶已經有一張同車牌的車險（${recBrief(car)}），那張不會被更動。</div>` : ""}
+    <div class="dup-opt"><button type="button" class="btn" data-hk="1">${old ? `更新原有的${HOME_NAME}<small>找到之前那張，存檔會更新，不會多一張</small>` : `另外建立${HOME_NAME}<small>姓名、車牌相同，保費和日期分開記</small>`}</button>
+      <button type="button" class="btn2" data-hk="0">不是，這張是車險<small>照原本的方式比對舊客戶</small></button></div>`);
+  L.ov.classList.add("over-sheet"); L.el.classList.add("over-sheet");
+  L.el.querySelectorAll("[data-hk]").forEach(b => b.addEventListener("click", () => {
+    closeLayer(L);
+    it.homeChoice = b.dataset.hk === "1";
+    if (FORM.item === it) { setHome(it.homeChoice); FORM.locked = false; refreshMatch(); }
+  }));
+  L.el.querySelector("[data-hk]").focus();
+}
 function resetForm() {
   FORM.mode = "manual"; FORM.editId = null; FORM.item = null; FORM.matched = null; FORM.aiMode = "new"; FORM.locked = false;
   FORM.photos = []; FORM.coverage = null; FORM.dirty = false; FORM.touched = new Set();
-  $("entryForm").reset(); TERM_IDS.forEach(id => setAuto(id, "")); setComp({ has: true, aligned: true }); renderPros(); markWarn(null);
+  $("entryForm").reset(); setHome(false); TERM_IDS.forEach(id => setAuto(id, "")); setComp({ has: true, aligned: true }); renderPros(); markWarn(null);
   $("formTitle").textContent = "手動輸入"; $("modeSeg").classList.add("hidden"); $("formHint").classList.add("hidden");
   setDocMode(false); $("fDocs").classList.add("hidden"); $("fDocs").innerHTML = "";
   $("fCoverage").classList.add("hidden"); $("fPhotosWrap").classList.add("hidden"); $("fPay").classList.add("hidden"); $("fPay").innerHTML = "";
@@ -485,11 +528,14 @@ $("mobManualBtn").addEventListener("click", () => { resetForm(); showBuildSheet(
 // 舊客戶比對
 function refreshMatch() {
   const p = $("fPlate").value, n = $("fName").value;
-  const tgt = FORM.item && FORM.item.target ? byId(FORM.item.target) : null;
+  const home = $("fHome").checked;
+  const tgt = !home && FORM.item && FORM.item.target ? byId(FORM.item.target) : null;   // 「補車險」是補車險，家庭責任險另外建單
   // 只有姓名時：證件 → 同名客戶；保單 → 同名、還沒投保車險的客戶（先用證件建的）
   const isDoc = !!(FORM.item && FORM.item.kind === "doc");
-  const byName = n.trim() ? S.records.find(r => (r.clientName || "").trim() === n.trim() && (isDoc || !dueDate(r))) : null;
-  FORM.matched = tgt || findMatchedRecord(S.records, p, n) || (FORM.item && FORM.item.parsed && !isDoc ? findMatchedRecord(S.records, FORM.item.parsed.plateNumber, n) : null) || byName;
+  const names = n.trim() && !home ? S.records.filter(r => (r.clientName || "").trim() === n.trim() && (isDoc || !dueDate(r))) : [];
+  const byName = names.find(r => !isHome(r)) || names[0] || null;
+  FORM.matched = tgt || findMatchedRecord(S.records, p, n, home) || (FORM.item && FORM.item.parsed && !isDoc ? findMatchedRecord(S.records, FORM.item.parsed.plateNumber, n, home) : null) || byName
+    || (isDoc ? findMatchedRecord(S.records, p, n, true) : null);
   if (tgt && !FORM.locked) { FORM.aiMode = "old"; renderMatch(); return; }
   if (!FORM.locked) {
     const m = FORM.matched;
@@ -499,15 +545,21 @@ function refreshMatch() {
 }
 function renderMatch() {
   const seg = $("modeSeg"), hint = $("formHint"), m = FORM.matched;
-  seg.classList.toggle("hidden", FORM.mode !== "ai");
+  const home = $("fHome").checked;
+  seg.classList.toggle("hidden", FORM.mode !== "ai" || (home && !m));
   seg.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.mode === FORM.aiMode));
   if (FORM.mode !== "ai") return;
   const desc = m ? [m.clientName || "（無姓名）", m.plateNumber, dueDate(m) ? m.company : "未投保車險"].filter(Boolean).map(escHtml).join("｜") : "";
   hint.classList.remove("hidden");
-  if (FORM.aiMode === "old" && m) {
+  if (!(FORM.item && FORM.item.kind === "doc")) $("formSaveBtn").textContent = home ? `${FORM.aiMode === "old" && m ? "更新" : "建立"}${HOME_NAME}` : useSheet() ? "確認存檔" : "確認存檔（Enter）";
+  if (home && !(FORM.aiMode === "old" && m)) {
+    const car = sameCarRecord();
+    hint.className = "home-note";
+    hint.innerHTML = `存檔會<b>另外建立一張新單</b>。${car ? `同車牌的車險（${recBrief(car)}）不會被更動。` : ""}${m ? `<br>有相似的${HOME_NAME}：${desc}。如果是同一位，請切到「舊客戶續保」` : ""}`;
+  } else if (FORM.aiMode === "old" && m) {
     const cur = $("fName").value.trim(), diff = cur && m.clientName && m.clientName.trim() !== cur;
     hint.className = "hint " + (diff ? "warn" : "ok");
-    hint.innerHTML = diff ? `姓名不同（舊資料：${escHtml(m.clientName)}／這次：${escHtml(cur)}）。如果是新客戶，請切到「新客戶」` : `找到舊客戶：${desc}，${!dueDate(m) && FORM.item && FORM.item.kind !== "doc" ? "存檔會補上車險，移到對應月份" : "存檔會更新這筆"}`;
+    hint.innerHTML = diff ? `姓名不同（舊資料：${escHtml(m.clientName)}／這次：${escHtml(cur)}）。如果是新客戶，請切到「新客戶」` : `找到${home ? `原有的${HOME_NAME}` : "舊客戶"}：${desc}，${!dueDate(m) && FORM.item && FORM.item.kind !== "doc" ? "存檔會補上車險，移到對應月份" : "存檔會更新這筆"}`;
   } else if (FORM.aiMode === "old") { hint.className = "hint warn"; hint.textContent = "找不到相符的舊客戶，存檔時會建立新客戶"; }
   else if (m) { hint.className = "hint info"; hint.innerHTML = `有相似的舊客戶：${desc}。如果是同一位，請切到「舊客戶續保」`; }
   else hint.classList.add("hidden");
@@ -533,7 +585,10 @@ $("entryForm").addEventListener("submit", async (e) => {
   if (!v.clientName || (!pros && (!v.plateNumber || !v.startDate))) { toast(pros ? "姓名要填" : "姓名、車牌、起保日要填"); return; }
   const term = termForSave(v.startDate);
   if (term.endDate && v.startDate && term.endDate <= v.startDate) { toast("任意險到期日要在起保日之後"); return; }
-  const data = { ...v, expiryDate: v.startDate, premium: v.fee, ...term, ...compFields($("fHasComp").checked, $("fAligned").checked, term.compulsoryTo), compulsoryCompany: compCoInput(), note: $("fNote").value.trim(), prospect: pros };
+  const home = $("fHome").checked;
+  const comp = home ? { ...compFields(false, true, ""), compulsoryFrom: "", compulsoryTo: "", compulsoryCompany: "" }
+    : { ...compFields($("fHasComp").checked, $("fAligned").checked, term.compulsoryTo), compulsoryCompany: compCoInput() };
+  const data = { ...v, policyKind: home ? "home" : "", expiryDate: v.startDate, premium: v.fee, ...term, ...comp, note: $("fNote").value.trim(), prospect: pros };
   $("formSaveBtn").disabled = true;
   try {
     if (FORM.mode === "edit") {
@@ -568,8 +623,8 @@ $("entryForm").addEventListener("submit", async (e) => {
         }
         note = sp.dropped ? "（照片較多，已移除最舊的照片）" : pay ? "，保單和繳費單已保存" : "，保單照片已保存";
       }
-      if (existId) { await ref.update({ ...data, renewedAt: FV.serverTimestamp() }); toast("已更新舊客戶" + note); }
-      else { await ref.set({ ...data, team: S.team, createdAt: FV.serverTimestamp() }); toast("已建立新客戶" + note); }
+      if (existId) { await ref.update({ ...data, renewedAt: FV.serverTimestamp() }); toast((home ? `已更新${HOME_NAME}` : "已更新舊客戶") + note); }
+      else { await ref.set({ ...data, team: S.team, createdAt: FV.serverTimestamp() }); toast((home ? `已另外建立${HOME_NAME}` : "已建立新客戶") + note); }
       // 跟保單一起選到的證件 → 存進資料卡（失敗不影響保單）
       if (it && (it.docs || []).length) saveItemProfile(ref.id, existId ? ((byId(existId) || {}).team || S.team) : S.team, it).catch(e => toast("證件存進資料卡失敗：" + e.message));
       // 存好後再建短網址（後台要確認這筆客戶存在）
@@ -580,9 +635,9 @@ $("entryForm").addEventListener("submit", async (e) => {
       nextFromQueue();
       return;
     } else {
-      const exist = S.records.find(r => normPlate(r.plateNumber) === normPlate(v.plateNumber));
-      if (exist) { await recordsCol.doc(exist.id).update(data); toast("同車牌的舊客戶已更新"); }
-      else { await recordsCol.add({ ...data, team: S.team, createdAt: FV.serverTimestamp() }); toast("已建立新客戶"); }
+      const exist = S.records.find(r => samePolicy(r, data));
+      if (exist) { await recordsCol.doc(exist.id).update(data); toast(home ? `同車牌的${HOME_NAME}已更新` : "同車牌的舊客戶已更新"); }
+      else { await recordsCol.add({ ...data, team: S.team, createdAt: FV.serverTimestamp() }); toast(home ? `已另外建立${HOME_NAME}` : "已建立新客戶"); }
     }
     resetForm(); showBuildSheet(false);
   } catch (err) { alert("存檔失敗：" + err.message); }
@@ -638,7 +693,7 @@ function editRecord(id) {
   FORM.mode = "edit"; FORM.editId = id; FORM.photos = []; FORM.photosChanged = false;
   setField("clientName", r.clientName); setField("plateNumber", r.plateNumber); setField("company", r.company);
   setField("startDate", r.startDate || r.expiryDate); setField("fee", recordFee(r) || ""); $("fType").value = isCar(r) ? "汽車 🚗" : "機車 🛵";
-  setComp(compState(r)); setTerm(recordTerm(r)); $("fCCo").value = compState(r).has ? "" : compCoOf(r); $("fNote").value = r.note || r.coverageDetails || ""; $("fProspect").checked = !!r.prospect; renderPros();
+  setHome(isHome(r)); setComp(compState(r)); setTerm(recordTerm(r)); $("fCCo").value = compState(r).has ? "" : compCoOf(r); $("fNote").value = r.note || r.coverageDetails || ""; $("fProspect").checked = !!r.prospect; renderPros();
   $("formTitle").textContent = `編輯：${r.clientName || ""}`; $("formCancelBtn").textContent = "取消"; $("formSaveBtn").textContent = "更新儲存";
   $("fPhotosWrap").classList.remove("hidden");
   if (photoCountOf(r)) $("fPhotos").innerHTML = '<span class="muted" style="font-size:12px">照片載入中…</span>'; else renderFormPhotos();
@@ -794,7 +849,7 @@ async function readItem(it) {
           it.extra.push(page);
           geminiCall(key, COVERAGE_PROMPT, page.stored, 700).then(normalizeCoverage).catch(() => ({})).then(c => {
             page.coverage = c;
-            if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); renderPages(); }
+            if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); renderPages(); if (it.status === "done") { applyKind(it); refreshMatch(); } }
           });
           if (FORM.item === it) renderPages();
         }));
@@ -914,7 +969,7 @@ function applyParsed(it) {
   } else syncTerm("start");
   markWarn(it.warn);
   FORM.coverage = itemCoverage(it) || FORM.coverage; renderCoverage(); renderPages();
-  renderItemState(); refreshMatch();
+  renderItemState(); applyKind(it); refreshMatch();
   if (FORM.aiMode === "old" && FORM.matched) { if (FORM.matched.plateNumber) $("fPlate").value = FORM.matched.plateNumber; }
   const warnN = it.warn.size;
   $("formTitle").textContent += warnN ? `（${warnN} 個欄位請看一眼）` : "";
@@ -957,7 +1012,7 @@ $("fPages").addEventListener("click", (e) => {
       it.extra.push(page);
       geminiCall(apiKey(), COVERAGE_PROMPT, stored, 700).then(normalizeCoverage).catch(() => ({})).then(c => {
         page.coverage = c;
-        if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); renderPages(); }
+        if (FORM.item === it) { FORM.coverage = itemCoverage(it); renderCoverage(); renderPages(); if (it.status === "done") { applyKind(it); refreshMatch(); } }
       });
     }
     if (FORM.item === it) { renderCoverage(); renderPages(); }
@@ -987,7 +1042,7 @@ function renderDrawerHead() {
   const r = byId(DR.id), n = daysLeft(r), el = DR.L.el.querySelector("#drHead");
   const chip = n === null || r.deletedAt ? "" : isPaid(r) ? '<span class="chip chip-green">✓ 已繳費</span>' : `<span class="chip ${n < 0 ? "chip-red" : n <= 7 ? "chip-orange" : "chip-blue"}">${dueLabel(n)}</span>`;
   el.innerHTML = `<div class="drawer-title"><div><h2>${escHtml(r.clientName || "（無姓名）")} <span class="mono" style="font-size:16px;color:#cbd5e1">${escHtml(r.plateNumber || "")}</span></h2>
-    <div class="muted" style="font-size:13px;margin-top:4px">${isCar(r) ? "汽車" : "機車"} · ${escHtml(r.company || "-")} · ${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "保費未填"} · 起保 ${fmtYMD(dueDate(r))} ${chip}</div></div>
+    <div class="muted" style="font-size:13px;margin-top:4px">${vehName(r)} · ${escHtml(r.company || "-")} · ${recordFee(r) ? "NT$ " + recordFee(r).toLocaleString() : "保費未填"} · 起保 ${fmtYMD(dueDate(r))} ${chip}</div></div>
     <button type="button" class="x-btn" data-close aria-label="關閉">×</button></div>
     ${r.deletedAt ? `<div class="nr-banner"><b>不續保</b> · 還剩 ${trashLeft(r)} 天自動刪除<br>${escHtml(notRenewReasonText(r) ? "原因：" + notRenewReasonText(r) : "（沒填原因）")}<div class="muted" style="font-size:12px">${fmtStamp(r)} ${escHtml(PEOPLE[r.deletedBy] || r.deletedBy || "")}放入</div></div>
     <div class="drawer-acts"><button type="button" class="btn btn-sm" data-d="restore">救回</button><button type="button" class="btn2 btn-sm btn-ghost-red" data-d="purge">永久刪除</button></div>`
@@ -1127,7 +1182,7 @@ function tabCoverage(body, r, opts) {
   opts = opts || {};
   const cov = r.coverage || {}, cs = compState(r), n = coverageCount(cov);
   const ce = compEnd(r);
-  const compTxt = `強制險：${cs.has ? "有" : r.compulsoryCompany ? `在${r.compulsoryCompany}買` : "未含"}（${cs.aligned ? "已切齊" : "未切齊"}${ce && ce !== policyEnd(r) ? "，" + fmtRocMD(ce) + " 到期" : ""}）`;
+  const compTxt = isHome(r) ? HOME_NAME : `強制險：${cs.has ? "有" : r.compulsoryCompany ? `在${r.compulsoryCompany}買` : "未含"}（${cs.aligned ? "已切齊" : "未切齊"}${ce && ce !== policyEnd(r) ? "，" + fmtRocMD(ce) + " 到期" : ""}）`;
   const again = () => { if (DR && DR.id === r.id && DR.tab === "coverage") tabCoverage(body, r, opts.next || {}); };
   body.onclick = null;
   // 自動讀取：沒有投保內容、有照片、這組照片還沒讀過
@@ -1252,8 +1307,8 @@ function tabLog(body, r) {
     <label>最近一次續保／更新<span class="muted">${t(r.renewedAt)}</span></label>
     <label>最近一次通知<span class="muted">${t(r.notifiedAt)}${notifiedThisTerm(r) ? "（這期已通知）" : ""}</span></label>
     <label>客戶點開繳費連結<span class="muted">${t(r.payLinkOpenedAt)}</span></label>
-    <label>任意險<span class="muted">${dueDate(r) ? `${fmtYMD(dueDate(r))} → ${fmtYMD(policyEnd(r))}${r.endDate ? "" : "（一年期）"}` : "—"}</span></label>
-    <label>強制險<span class="muted">${r.compulsoryTo ? `${fmtYMD(r.compulsoryFrom) || "—"} → ${fmtYMD(r.compulsoryTo)}` : compEnd(r) ? `${fmtYMD(compEnd(r))} 到期` : "—"}${!compState(r).has && r.compulsoryCompany ? `（${escHtml(r.compulsoryCompany)}）` : ""}</span></label>
+    <label>${isHome(r) ? HOME_NAME : "任意險"}<span class="muted">${dueDate(r) ? `${fmtYMD(dueDate(r))} → ${fmtYMD(policyEnd(r))}${r.endDate ? "" : "（一年期）"}` : "—"}</span></label>
+    ${isHome(r) ? "" : `<label>強制險<span class="muted">${r.compulsoryTo ? `${fmtYMD(r.compulsoryFrom) || "—"} → ${fmtYMD(r.compulsoryTo)}` : compEnd(r) ? `${fmtYMD(compEnd(r))} 到期` : "—"}${!compState(r).has && r.compulsoryCompany ? `（${escHtml(r.compulsoryCompany)}）` : ""}</span></label>`}
     <label>客戶群<span class="muted">${TEAM_LABELS[r.team] || r.team || "—"}</span></label></div>
     <div class="sec">備註</div><div style="font-size:14px;color:#cbd5e1;white-space:pre-wrap">${escHtml(r.note || r.coverageDetails || "（沒有備註）")}</div>`;
 }
@@ -1296,7 +1351,7 @@ async function openRenew(id) {
   const L = openLayer("modal", `${head("確認已繳費", `${escHtml(r.clientName || "")} · ${escHtml(r.plateNumber || "")} · 起保 ${fmtYMD(due)}`)}
     <label class="field"><span>這期保費</span><input class="inp" type="number" inputmode="numeric" id="rnFee" value="${recordFee(r) || ""}"></label>
     <label class="field"><span>備註</span><input class="inp" id="rnNote" value="${escHtml(r.note || `${due.slice(0, 4)}已繳費完成`)}"></label>
-    <div class="rn-next">下一期會自動換成：<br>任意險 <b>${fmtYMD(nt.from)} → ${fmtYMD(nt.to)}</b>${nt.short ? `（短期 ${termMonths(nt.from, nt.to)} 個月，切齊強制險）` : ""}${compLine ? "<br>" + compLine : ""}<br><span class="muted">${fmtYMD(nt.from)} 前 ${PAID_HIDE_DAYS} 天再開始提醒。</span></div>
+    <div class="rn-next">下一期會自動換成：<br>${isHome(r) ? HOME_NAME : "任意險"} <b>${fmtYMD(nt.from)} → ${fmtYMD(nt.to)}</b>${nt.short ? `（短期 ${termMonths(nt.from, nt.to)} 個月，切齊強制險）` : ""}${compLine ? "<br>" + compLine : ""}<br><span class="muted">${fmtYMD(nt.from)} 前 ${PAID_HIDE_DAYS} 天再開始提醒。</span></div>
     <label class="row" style="font-size:13px;color:#cbd5e1"><input type="checkbox" id="rnPhoto">順便拍新保單存檔</label>
     <div class="modal-acts"><button type="button" class="btn2" data-close>取消</button><button type="button" class="btn btn-green" id="rnOk">確定已繳費</button></div>`);
   L.el.querySelector("#rnOk").addEventListener("click", async () => {
@@ -1523,7 +1578,7 @@ async function openTrash() {
     if (!L.el.isConnected) return;
     // 最新放進來的在最上面
     const list = (S.trash || []).filter(r => trashAgeDays(r) < TRASH_DAYS).sort((a, b) => trashTime(b) - trashTime(a));
-    L.el.querySelector("#trList").innerHTML = list.length ? list.map(r => { const left = trashLeft(r); return `<div class="alert-item nr-item" data-id="${r.id}"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700">${escHtml(r.clientName || "（無姓名）")} <span class="mono">${escHtml(r.plateNumber || "")}</span> <span class="chip ${left <= 30 ? "chip-red" : "chip-gray"}">還剩 ${left} 天</span></div>
+    L.el.querySelector("#trList").innerHTML = list.length ? list.map(r => { const left = trashLeft(r); return `<div class="alert-item nr-item" data-id="${r.id}"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700">${escHtml(r.clientName || "（無姓名）")} <span class="mono">${escHtml(r.plateNumber || "")}</span> ${homeTag(r)} <span class="chip ${left <= 30 ? "chip-red" : "chip-gray"}">還剩 ${left} 天</span></div>
       <div class="muted" style="font-size:12px;margin-top:2px">${fmtStamp(r)} ${escHtml(PEOPLE[r.deletedBy] || r.deletedBy || "")}放入 · 起保 ${fmtYMD(dueDate(r)) || "—"}</div>${notRenewBox(r)}</div>
       <span class="row" style="gap:6px;flex-direction:column;align-items:stretch"><button type="button" class="btn btn-sm" data-tr="restore">救回</button><button type="button" class="btn2 btn-sm btn-ghost-red" data-tr="purge">永久刪除</button></span></div>`; }).join("") : '<div class="empty">目前沒有不續保的資料</div>';
   };
@@ -1556,7 +1611,7 @@ function openMove(id) {
       const plate = normPlate(r.plateNumber);
       if (plate) {
         const snap = await recordsCol.where("team", "==", to).get();
-        dups = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(x => x.id !== id && !x.deletedAt && normPlate(x.plateNumber) === plate);
+        dups = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(x => x.id !== id && !x.deletedAt && samePolicy(x, r));
       } else dups = [];
     } catch (err) { dups = null; }
     b.disabled = false; b.textContent = label;
@@ -1603,10 +1658,10 @@ function dupBox(mine, theirs, count, to) {
   const who = TEAM_LABELS[to], whoName = who.replace(/的客戶$/, "");
   const card = (tag, x) => {
     const made = x.createdAt && x.createdAt.toDate ? fmtYMD(x.createdAt.toDate().toISOString().slice(0, 10)) : "";
-    return `<div><span class="tag">${tag}</span><b>${escHtml(x.clientName || "—")} · ${escHtml(x.plateNumber || "")}</b>${escHtml(x.company || "—")} · 起保 ${fmtYMD(dueDate(x)) || "—"}<br>照片 ${photoCountOf(x)} 張${made ? ` · ${made} 建立` : ""}</div>`;
+    return `<div><span class="tag">${tag}</span><b>${escHtml(x.clientName || "—")} · ${escHtml(x.plateNumber || "")}</b>${homeTag(x)} ${escHtml(x.company || "—")} · 起保 ${fmtYMD(dueDate(x)) || "—"}<br>照片 ${photoCountOf(x)} 張${made ? ` · ${made} 建立` : ""}</div>`;
   };
   return new Promise(res => {
-    const L = openLayer("modal", `${head(`${escHtml(whoName)}那邊已經有這台車`, `移到「${escHtml(who)}」前比對到重複（車牌相同）`)}
+    const L = openLayer("modal", `${head(`${escHtml(whoName)}那邊已經有${isHome(mine) ? `這張${HOME_NAME}` : "這台車"}`, `移到「${escHtml(who)}」前比對到重複（車牌${isHome(mine) ? "、險種" : ""}相同）`)}
       <div class="dup-warn">「${escHtml(who)}」裡已經有 <b>${escHtml(theirs.plateNumber || "")}</b>${count > 1 ? `（共 ${count} 筆）` : ""}，你要怎麼處理這一筆？</div>
       <div class="dup-cmp">${card("你要移過去的", mine)}${card("對方已經有的", theirs)}</div>
       <div class="dup-opt">
@@ -1645,7 +1700,9 @@ function sortCandidates() {
   S.records.forEach(r => {
     if (r.mineConfirmed) return;
     const p = normPlate(r.plateNumber), hp = p && byPlate.get(p);
-    if (hp) { out.push({ r, m: hp[0], kind: "plate", n: hp.filter(x => x.team === hp[0].team).length }); return; }
+    const same = hp && hp.filter(x => isHome(x) === isHome(r));
+    if (same && same.length) { out.push({ r, m: same[0], kind: "plate", n: same.filter(x => x.team === same[0].team).length }); return; }
+    if (hp) { out.push({ r, m: hp[0], kind: "plateOther", n: 0 }); return; }   // 同車牌、不同險種：可能是同一位客戶，但兩張不算重複
     const hn = byName.get(normName(r.clientName));
     if (hn) out.push({ r, m: hn[0], kind: "name", n: hn.length });
   });
@@ -1669,8 +1726,8 @@ async function openSort() {
     renderSortHint();
     box.innerHTML = list.length ? list.map(({ r, m, kind }) => {
       const who = TEAM_LABELS[m.team] || m.team, whoName = who.replace(/的客戶$/, "");
-      const why = kind === "plate" ? `${escHtml(who)}裡也有這台車（起保 ${fmtYMD(dueDate(m)) || "—"}）` : `${escHtml(who)}裡有同名客戶（車牌 ${escHtml(m.plateNumber || "—")}）`;
-      return `<div class="so-row" data-id="${r.id}"><b>${escHtml(r.clientName || "—")} · ${escHtml(r.plateNumber || "")}</b><span class="so-chip ${kind}">${kind === "plate" ? "車牌相同" : "只有姓名相同"}</span>
+      const why = kind === "plateOther" ? `${escHtml(who)}裡有同車牌的${isHome(m) ? HOME_NAME : "車險"}（起保 ${fmtYMD(dueDate(m)) || "—"}）` : kind === "plate" ? `${escHtml(who)}裡也有這台車（起保 ${fmtYMD(dueDate(m)) || "—"}）` : `${escHtml(who)}裡有同名客戶（車牌 ${escHtml(m.plateNumber || "—")}）`;
+      return `<div class="so-row" data-id="${r.id}"><b>${escHtml(r.clientName || "—")} · ${escHtml(r.plateNumber || "")}</b>${homeTag(r)}<span class="so-chip ${kind === "name" ? "name" : "plate"}">${kind !== "name" ? "車牌相同" : "只有姓名相同"}</span>
         <div>${why}</div><div class="so-acts"><button type="button" class="btn btn-sm" data-so="move">移給${escHtml(whoName)}</button><button type="button" class="btn2 btn-sm" data-so="mine">是我的客戶</button></div></div>`;
     }).join("") : '<div class="empty">沒有需要整理的資料</div>';
   };
@@ -1688,7 +1745,7 @@ async function openSort() {
     if (kind === "plate") {
       const pick = await dupBox(r, m, n, m.team); if (!pick) return;
       toTrash = pick === "trash"; replace = pick === "replace";
-    } else if (!(await confirmBox("確定移過去？", `把 ${escHtml(r.clientName || r.plateNumber || "這筆")} 移到「${TEAM_LABELS[m.team]}」。<br><span class="muted">只有姓名相同，請確認是同一個人。</span>`, "確定移過去"))) return;
+    } else if (!(await confirmBox("確定移過去？", `把 ${escHtml(r.clientName || r.plateNumber || "這筆")} 移到「${TEAM_LABELS[m.team]}」。<br><span class="muted">${kind === "plateOther" ? "對方有同車牌的另一種保險，移過去後兩張會分開。" : "只有姓名相同，請確認是同一個人。"}</span>`, "確定移過去"))) return;
     b.disabled = true;
     if (!(await doMove(r, m.team, toTrash, toTrash ? m.id : null))) { b.disabled = false; return; }
     if (replace) { await trashReplaced(m.id, id); OTHERS.list = OTHERS.list.filter(x => x.id !== m.id); }
@@ -1725,7 +1782,7 @@ function openAlerts() {
   const today = todayIso();
   const list = S.records.filter(r => isAlerting(r, today)).sort((a, b) => daysLeft(a, today) - daysLeft(b, today));
   const L = openLayer("popover", `<div class="row" style="justify-content:space-between;padding:14px 16px"><b style="font-size:16px">提醒中心</b><button type="button" class="x-btn" data-close aria-label="關閉">×</button></div>
-    ${list.length ? list.map(r => { const n = daysLeft(r, today), done = notifiedThisTerm(r); return `<div class="alert-item" data-id="${r.id}"><span class="dot ${done ? "" : "on"}"></span><div style="flex:1;cursor:pointer" data-open><div style="font-size:14px;font-weight:700">${escHtml(r.clientName || "")} ${escHtml(r.plateNumber || "")} ${dueLabel(n)}</div><div class="muted" style="font-size:12px;margin-top:2px">${remindLabel(remindOf(r))}提醒 · ${done ? "已通知" : "尚未通知"}</div></div><button type="button" class="btn2 btn-sm" data-nt>傳通知</button></div>`; }).join("") : '<div class="empty">目前沒有需要提醒的客戶</div>'}
+    ${list.length ? list.map(r => { const n = daysLeft(r, today), done = notifiedThisTerm(r); return `<div class="alert-item" data-id="${r.id}"><span class="dot ${done ? "" : "on"}"></span><div style="flex:1;cursor:pointer" data-open><div style="font-size:14px;font-weight:700">${escHtml(r.clientName || "")} ${escHtml(r.plateNumber || "")} ${homeTag(r)} ${dueLabel(n)}</div><div class="muted" style="font-size:12px;margin-top:2px">${remindLabel(remindOf(r))}提醒 · ${done ? "已通知" : "尚未通知"}</div></div><button type="button" class="btn2 btn-sm" data-nt>傳通知</button></div>`; }).join("") : '<div class="empty">目前沒有需要提醒的客戶</div>'}
     <div class="row" style="justify-content:space-between;padding:12px 16px;border-top:1px solid rgba(255,255,255,.06);font-size:13px;flex-wrap:wrap"><span class="muted" id="pushLine">推播狀態檢查中…</span><button type="button" class="btn2 btn-sm" id="pushGo">設定推播</button></div>`);
   L.el.addEventListener("click", (e) => {
     const it = e.target.closest(".alert-item"); if (!it) return;
@@ -1875,7 +1932,7 @@ function openImport(plan) {
   const tag = { add: '<span class="chip chip-green">新增</span>', update: '<span class="chip chip-blue">更新</span>', skip: '<span class="chip chip-gray">略過</span>' };
   const go = n.add + n.update;
   const L = openLayer("wide", `${head("匯入預覽", `匯入到：${escHtml(TEAM_LABELS[S.team])}｜新增 ${n.add}、更新 ${n.update}、略過 ${n.skip}`)}
-    <div class="muted" style="font-size:13px">同車牌同起保日會略過；同車牌但日期較新的當作續保更新；身分證、電話等會存進資料卡。</div>
+    <div class="muted" style="font-size:13px">車險和家庭責任險分開比對；同車牌同起保日會略過；同車牌但日期較新的當作續保更新；身分證、電話等會存進資料卡。</div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>動作</th><th>姓名</th><th>車牌</th><th>起保日</th><th>保費</th><th>車種</th><th>提醒</th></tr></thead><tbody>
     ${plan.map(x => `<tr style="${x.action === "skip" ? "opacity:.55" : ""}"><td>${tag[x.action]}</td><td>${escHtml(x.record.clientName || "—")}</td><td class="mono">${escHtml(x.record.plateNumber)}</td><td>${escHtml(fmtYMD(x.record.startDate))}</td><td>${x.record.fee || ""}</td><td>${escHtml((x.record.vehicleType || "").replace(/ .*/, ""))}</td><td style="color:#fbbf24;font-size:12px">${escHtml([x.reason, ...x.warns].filter(Boolean).join("、"))}</td></tr>`).join("")}
     </tbody></table></div>
