@@ -245,6 +245,9 @@ function recordFee(r) {
 // 凡是用車牌比對的地方都要連險種一起比（2026-12-24 甲霖）
 function isHome(r) { return !!r && r.policyKind === "home"; }
 const HOME_NAME = "家庭責任險";
+// 單強：只有強制險、沒有任意險。startDate／endDate 跟強制險日期存成一樣，倒數、依月份、繳費就照常
+function isCompOnly(r) { return !!r && !!r.compOnly && !isHome(r); }
+const COMP_NAME = "強制險";
 function samePolicy(a, b) { const p = normPlate(a.plateNumber); return !!p && p === normPlate(b.plateNumber) && isHome(a) === isHome(b); }
 function isCar(r) { return (r.vehicleType || "").includes("汽"); }
 function compState(r) {
@@ -313,6 +316,14 @@ function detectHome(p, cov) {
   const on = Object.keys(cov || {}).filter(k => cov[k] && cov[k].on);
   return on.includes("home") && on.every(k => k === "home" || k === "other");
 }
+// 這張是不是單強：AI 要明確說沒有任意險；任意險日期跟強制險不同、或投保內容讀到任意險項目就不算
+// （強制險常被讀成第三人體傷、也可附加駕駛人傷害，這兩項不拿來判斷）
+function detectCompOnly(p, cov) {
+  if (!p || p.hasCompulsory !== true || p.hasVoluntary !== false || p.policyKind === "home") return false;
+  const s = cleanDate(p.startDate || ""), e = cleanDate(p.endDate || ""), cs = cleanDate(p.compulsoryStartDate || ""), ce = cleanDate(p.compulsoryEndDate || "");
+  if ((s && cs && s !== cs) || (e && ce && e !== ce)) return false;
+  return !["body", "tpProperty", "excess", "passenger", "rental"].some(k => cov && cov[k] && cov[k].on);
+}
 const BODY_TYPES = ["甲式", "乙式", "丙式"];
 function normalizeCoverage(raw) {
   const out = {};
@@ -354,9 +365,11 @@ function noticeVars(r, lang) {
   return { 姓名: lang === "vi" ? "" : givenNameOf(r.clientName), 車牌: r.plateNumber || "", 公司: r.company || "產險", 日期: date, 保費: fee > 0 ? fee.toLocaleString(lang === "vi" ? "vi-VN" : undefined) : "", _fee: fee > 0 ? String(fee) : "" };
 }
 // 強制險提醒（⚠️ 那行）一律自動產生，不存進樣式
+const COMP_ONLY_TIP = "💡 強制險不賠對方的車損，建議這次加保第三責任險";
 function noticeWarn(r, lang) {
   const cst = compState(r);
   if (lang === "vi") return "";
+  if (isCompOnly(r)) return COMP_ONLY_TIP;
   if (!cst.has) return "⚠️ 原本沒有強制險，建議這次一起保";
   if (!cst.aligned) return "⚠️ 強制險到期日不同，建議這次一起切齊";
   return "";
@@ -365,6 +378,7 @@ function noticeWarn(r, lang) {
 function makeNoticeTpl(text, r, lang, payExtra) {
   if (isHome(r)) text = swapKind(text, lang, false);   // 樣式是車險、家庭責任險共用的，存成車險的說法
   let t = String(text || "").replace(/\r/g, "");
+  if (isCompOnly(r) && lang !== "vi") t = t.split("\n").filter(l => !/^\s*💡\s*強制險/.test(l)).join("\n").split(COMP_NAME).join("車險");
   if (payExtra) t = t.split(payExtra).join("");
   t = t.split("\n").filter(l => !/^\s*⚠️/.test(l)).join("\n");
   const v = noticeVars(r, lang);
@@ -379,7 +393,7 @@ function swapKind(text, lang, toHome) { const [car, home] = KIND_WORDS[lang === 
 // 用樣式產生通知：沒有保費的客戶，含 {保費} 的那行整行拿掉；強制險提醒放在最後一行之前
 function fillNoticeTpl(tpl, r, lang) {
   const v = noticeVars(r, lang);
-  let lines = (isHome(r) ? swapKind(tpl, lang, true) : String(tpl)).split("\n").filter(l => !(l.includes("{保費}") && !v.保費));
+  let lines = (isHome(r) ? swapKind(tpl, lang, true) : isCompOnly(r) && lang !== "vi" ? String(tpl).split("車險").join(COMP_NAME) : String(tpl)).split("\n").filter(l => !(l.includes("{保費}") && !v.保費));
   let t = lines.join("\n").replace(/\{(姓名|車牌|公司|日期|保費)\}/g, (m, k) => v[k] || "");
   const w = noticeWarn(r, lang);
   if (w) { const cut = t.lastIndexOf("\n"); t = cut > 0 ? t.slice(0, cut) + "\n" + w + t.slice(cut) : t + "\n" + w; }
@@ -408,11 +422,9 @@ function buildNotice(r, lang, tpl) {
   let monthDay = ""; if (due) { const p = due.split("-"); monthDay = `${parseInt(p[1], 10)}月${parseInt(p[2], 10)}日`; }
   // 中文短版（2026-12-09 甲霖要求整段改短）；繳費方式兩行會插在最後一行之前
   const feeLine = feeNum > 0 ? `💰 續保保費：約 NT$${feeNum.toLocaleString()}\n` : "";
-  let warn = "";
-  if (!cst.has) warn = "⚠️ 原本沒有強制險，建議這次一起保\n";
-  else if (!cst.aligned) warn = "⚠️ 強制險到期日不同，建議這次一起切齊\n";
+  const w = noticeWarn(r, "zh"), warn = w ? w + "\n" : "";
   return `${givenNameOf(r.clientName)}您好🌸\n` +
-    (isHome(r) ? `您的${HOME_NAME}（${r.company || "產險"}，車牌【${r.plateNumber || ""}】）` : `您的愛車【${r.plateNumber || ""}】（${r.company || "產險"}）車險`) + `即將於 ${monthDay || dateStr} 到期囉！\n` +
+    (isHome(r) ? `您的${HOME_NAME}（${r.company || "產險"}，車牌【${r.plateNumber || ""}】）` : `您的愛車【${r.plateNumber || ""}】（${r.company || "產險"}）${isCompOnly(r) ? COMP_NAME : "車險"}`) + `即將於 ${monthDay || dateStr} 到期囉！\n` +
     feeLine + warn +
     `有問題隨時找我，繳完幫我拍收據喔 😊`;
 }
@@ -513,8 +525,8 @@ function partialFields(text) {
   return out;
 }
 
-const POLICY_PROMPT = '解析此台灣車險保單照片。只輸出JSON：\n{"docType":"照片是車險保單/要保書/續保通知/繳費單填 policy；如果其實是證件：身分證正面 idFront、身分證反面 idBack、居留證 residence、行照 license、駕照 driver、其他證件 other","policyKind":"只看「投保內容」表格列出的險種，不要看標題：全部都是家庭責任類（例如 享安心家庭綜合保險、家庭日常生活責任）填 home；只要有任何車險項目（車體、第三人責任、駕駛人傷害、強制險等）就填 car","clientName":"被保險人姓名","plateNumber":"牌照號碼(大寫英數加破折號)","company":"承保公司簡稱(去除產險二字)","vehicleType":"機車 🛵或汽車 🚗","startDate":"任意險保險期間開始日YYYY-MM-DD(民國年+1911，例如民國115年=2026)","endDate":"任意險保險期間到期日YYYY-MM-DD","fee":總保險費純數字(任意險加強制險合計，沒有填0),"hasCompulsory":有強制汽(機)車責任保險填true否則false,"compulsoryStartDate":"強制險保險期間開始日YYYY-MM-DD,沒有填空字串","compulsoryEndDate":"強制險保險期間到期日YYYY-MM-DD,沒有填空字串","unsure":["看不清楚或沒把握的欄位名稱"]}\n注意:startDate/endDate取任意險(車體、第三人責任等)的期間;若只有強制險則填強制險期間;家庭責任險填表上的保險期間。看不到的欄位給空字串，不要猜。';
-const COVERAGE_PROMPT = '這是台灣車險保單照片。只輸出JSON，列出有投保的險種：\n{"body":{"on":有無車體損失險(含車對車碰撞),"type":"甲式/乙式/丙式","amount":"保額"},"tpBodily":{"on":有無第三人責任傷害,"amount":"每人/每事故"},"tpProperty":{"on":有無第三人責任財損,"amount":""},"excess":{"on":有無超額責任,"amount":""},"driver":{"on":有無駕駛人傷害,"amount":""},"rental":{"on":有無代步費用,"amount":""},"passenger":{"on":有無乘客體傷/乘客險,"amount":""},"consolation":{"on":有無慰問金/慰問保險金,"amount":""},"legal":{"on":有無訴訟/律師費用,"amount":""},"tow":{"on":有無道路救援/拖吊,"amount":""},"home":{"on":有無家庭責任險(例如家庭綜合保險、家庭日常生活責任;這種不要算成第三人責任、也不要放other),"amount":"保額"},"other":{"on":有無其他附加險,"amount":"險種名稱與保額"}}';
+const POLICY_PROMPT = '解析此台灣車險保單照片。只輸出JSON：\n{"docType":"照片是車險保單/要保書/續保通知/繳費單填 policy；如果其實是證件：身分證正面 idFront、身分證反面 idBack、居留證 residence、行照 license、駕照 driver、其他證件 other","policyKind":"只看「投保內容」表格列出的險種，不要看標題：全部都是家庭責任類（例如 享安心家庭綜合保險、家庭日常生活責任）填 home；只要有任何車險項目（車體、第三人責任、駕駛人傷害、強制險等）就填 car","clientName":"被保險人姓名","plateNumber":"牌照號碼(大寫英數加破折號)","company":"承保公司簡稱(去除產險二字)","vehicleType":"機車 🛵或汽車 🚗","startDate":"任意險保險期間開始日YYYY-MM-DD(民國年+1911，例如民國115年=2026)","endDate":"任意險保險期間到期日YYYY-MM-DD","fee":總保險費純數字(任意險加強制險合計，沒有填0),"hasCompulsory":有強制汽(機)車責任保險填true否則false,"hasVoluntary":有任意險項目(車體、第三人責任傷害或財損、超額、乘客等，強制險不算)填true，整張只有強制險填false,"compulsoryStartDate":"強制險保險期間開始日YYYY-MM-DD,沒有填空字串","compulsoryEndDate":"強制險保險期間到期日YYYY-MM-DD,沒有填空字串","unsure":["看不清楚或沒把握的欄位名稱"]}\n注意:startDate/endDate取任意險(車體、第三人責任等)的期間;若只有強制險則填強制險期間;家庭責任險填表上的保險期間。看不到的欄位給空字串，不要猜。';
+const COVERAGE_PROMPT = '這是台灣車險保單照片。只輸出JSON，列出有投保的險種：\n{"body":{"on":有無車體損失險(含車對車碰撞),"type":"甲式/乙式/丙式","amount":"保額"},"tpBodily":{"on":有無任意險的第三人責任傷害(強制汽機車責任保險不算),"amount":"每人/每事故"},"tpProperty":{"on":有無第三人責任財損,"amount":""},"excess":{"on":有無超額責任,"amount":""},"driver":{"on":有無駕駛人傷害,"amount":""},"rental":{"on":有無代步費用,"amount":""},"passenger":{"on":有無乘客體傷/乘客險,"amount":""},"consolation":{"on":有無慰問金/慰問保險金,"amount":""},"legal":{"on":有無訴訟/律師費用,"amount":""},"tow":{"on":有無道路救援/拖吊,"amount":""},"home":{"on":有無家庭責任險(例如家庭綜合保險、家庭日常生活責任;這種不要算成第三人責任、也不要放other),"amount":"保額"},"other":{"on":有無其他附加險,"amount":"險種名稱與保額"}}';
 const PROFILE_AI_PROMPT = '這是台灣的證件照片（身分證正面/背面、居留證、行車執照、駕照或其他）。只輸出JSON，看不到的欄位給空字串，不要猜：\n{"docType":"idFront/idBack/residence/license/driver/other（居留證填 residence、駕照填 driver；如果其實是車險保單、要保書或繳費單填 policy）","name":"姓名（含外文姓名）","idNumber":"身分證統一編號或居留證統一證號","birthday":"出生日期，一律民國 YYY/MM/DD（西元年減1911）","gender":"男或女","address":"身分證或居留證上的住址；行照上的地址不要填在這裡","owner":"行照車主","plate":"牌照號碼(大寫英數加破折號)","vehicleKind":"行照上的車種：汽車或機車","model":"廠牌與型式","mfgDate":"出廠年月，一律西元 YYYY/MM","cc":"排氣量","issueDate":"發照日期(民國 YYY/MM/DD)","engineNo":"引擎號碼","chassisNo":"車身號碼"}';
 const DOC_LABEL = { idFront: "身分證正面", idBack: "身分證反面", residence: "居留證", license: "行照", driver: "駕照", other: "證件" };
 // 拍保單建檔時，AI 判斷這張是不是個人證件（不是保單）
@@ -658,7 +670,7 @@ function planImport(text, records) {
     const exist = findMatchedRecord(records, plateNumber, clientName, home);
     out.push({
       action: exist ? "update" : "add", reason: exist ? "覆蓋更新" : "", warns: date ? [] : ["起保日看不懂"], existId: exist ? exist.id : null,
-      record: { clientName, plateNumber, vehicleType: vehicleType || "機車 🛵", company: cleanCompany(cols[3] || ""), startDate: date, expiryDate: date, fee, premium: fee, ...(home ? { policyKind: "home", ...compFields(false, true, "") } : compFields(has, aligned, "")), note: cols[7] || "" },
+      record: { clientName, plateNumber, vehicleType: vehicleType || "機車 🛵", company: cleanCompany(cols[3] || ""), startDate: date, expiryDate: date, fee, premium: fee, ...(home ? { policyKind: "home", ...compFields(false, true, "") } : compFields(has, aligned, "")), ...(cols[8] ? { compOnly: cols[8].includes("單強") } : {}), note: cols[7] || "" },
       profile: null
     });
   });
@@ -669,7 +681,7 @@ function exportCsv(records) {
   let csv = "﻿車種,客戶姓名,車牌號碼,承保公司,起保日,保費,強制險,備註,險種\n";
   records.forEach(r => {
     const c = compState(r);
-    csv += [r.vehicleType, r.clientName, r.plateNumber, r.company, r.startDate || r.expiryDate, recordFee(r) || "", !c.has ? "未含強" : !c.aligned ? "強未切齊" : "", r.note || r.coverageDetails || "", isHome(r) ? HOME_NAME : "車險"].map(q).join(",") + "\n";
+    csv += [r.vehicleType, r.clientName, r.plateNumber, r.company, r.startDate || r.expiryDate, recordFee(r) || "", !c.has ? "未含強" : !c.aligned ? "強未切齊" : "", r.note || r.coverageDetails || "", isHome(r) ? HOME_NAME : isCompOnly(r) ? "單強" : "車險"].map(q).join(",") + "\n";
   });
   return csv;
 }
