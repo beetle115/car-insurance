@@ -187,10 +187,9 @@ function filtered() {
 }
 function render() {
   const today = todayIso();
-  if (!bizOn()) S.biz = false;
   const all = tabRecords(S.biz);
   const tally = (list) => { let ov = 0, wk = 0, mo = 0; list.forEach(r => { if (isPaid(r) && compFirst(r, today) === null) return; const n = daysLeft(r, today); if (n === null) return; if (n < 0 && n >= -60) ov++; else if (n >= 0 && n <= 7) wk++; if (n >= 0 && n <= 30) mo++; }); return { ov, wk, mo }; };
-  const { ov, wk, mo } = tally(all), oth = tally(bizOn() ? tabRecords(!S.biz) : []);   // 今天要處理＝兩個分頁合計
+  const { ov, wk, mo } = tally(all), oth = tally(tabRecords(!S.biz));   // 今天要處理＝兩個分頁合計
   $("kOverdue").textContent = ov; $("kWeek").textContent = wk; $("kMonth").textContent = mo;
   const tr = $("uTrack").children, rest = Math.max(all.length - ov - mo, 0), tot = Math.max(all.length, 1);
   [ov, wk, Math.max(mo - wk, 0), rest].forEach((v, i) => { tr[i].style.flexGrow = v / tot; tr[i].style.display = v ? "" : "none"; });
@@ -906,7 +905,7 @@ async function readItem(it) {
     // 車險還是團險・其他：在團險分頁上傳就先判斷；在車險分頁邊讀邊判斷，不拖慢車險
     let kindP = null;
     if (it.forceKind && it.forceKind !== "car") { await readBiz(it, key, it.forceKind, t0); return; }
-    if (!it.forceKind && !it.target && bizOn()) {
+    if (!it.forceKind && !it.target) {
       kindP = detectKind(key, it.stored).catch(() => it.bizHint ? "group" : "car");
       if (it.bizHint) { const k = await kindP; if (k !== "car") { await readBiz(it, key, k, t0); return; } kindP = null; it.bizHint = false; if (FORM.item === it) loadItem(it); }
     }
@@ -1050,7 +1049,7 @@ function applyParsed(it) {
   } else syncTerm("start");
   markWarn(it.warn);
   FORM.coverage = itemCoverage(it) || FORM.coverage; renderCoverage(); renderPages();
-  $("fToBiz").classList.toggle("hidden", !bizOn() || !!it.target);
+  $("fToBiz").classList.toggle("hidden", !!it.target);
   renderItemState(); applyKind(it); refreshMatch();
   if (FORM.aiMode === "old" && FORM.matched) { if (FORM.matched.plateNumber) $("fPlate").value = FORM.matched.plateNumber; }
   const warnN = it.warn.size;
@@ -1481,7 +1480,7 @@ function openNotice(id) {
   const r = byId(id); if (!r) return;
   const phone = isPhoneLike();
   // 越南文只給阮氏秋恒的客戶群（NOTICE_LANG），其他人只有中文、不顯示切換
-  const viTeam = NOTICE_LANG[r.team || S.team] === "vi";
+  const viTeam = NOTICE_LANG[r.team || S.team] === "vi" && !isBiz(r);   // 團險通知只有中文
   let lang = viTeam ? noticeLangOf(r, S.team) : "zh", info = null, items = [], edited = false, busy = photoCountOf(r) > 0;
   const biz = isBiz(r);
   const name = String(r.plateNumber || r.clientName || "保單").replace(/[\\/:*?"<>|\s]+/g, "-");

@@ -248,9 +248,8 @@ const HOME_NAME = "家庭責任險";
 // 單強：只有強制險、沒有任意險。startDate／endDate 跟強制險日期存成一樣，倒數、依月份、繳費就照常
 function isCompOnly(r) { return !!r && !!r.compOnly && !isHome(r); }
 const COMP_NAME = "強制險";
-// 團險・其他：沒有車牌的一年一約保單，自己一個分頁（邏輯在 group.js）；先開給甲霖和助理（2026-12-30）
+// 團險・其他：沒有車牌的一年一約保單，自己一個分頁（邏輯在 group.js）；所有夥伴都有（2026-12-30）
 const BIZ_KINDS = { group: "團險", fire: "火險", liability: "公共責任", misc: "其他" };
-const BIZ_TEAMS = ["beetle"];
 function isBiz(r) { return !!r && Object.prototype.hasOwnProperty.call(BIZ_KINDS, r.policyKind || ""); }
 function bizName(r) { return BIZ_KINDS[r.policyKind] || ""; }
 function samePolicy(a, b) { const p = normPlate(a.plateNumber); return !!p && p === normPlate(b.plateNumber) && isHome(a) === isHome(b) && !isBiz(a) && !isBiz(b); }
