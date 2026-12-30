@@ -573,3 +573,56 @@ body.scroll-lock { position: fixed; left: 0; right: 0; overflow: hidden; }
 .list-bar .pill { white-space: nowrap; flex: none; }
 @media (max-width: 600px) { .list-bar { gap: 13px; } }
 @media (max-width: 380px) { #fCompBox .tog { font-size: 12px; gap: 3px; } #fCompBox .comp-row { gap: 6px; } }
+
+/* ---------- 2026-12-30 分頁（車險／團險・其他）跟搜尋同一排；急迫度數字一行 ---------- */
+.bar3 { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; min-width: 0; }
+.bar3 .search { flex: 1 1 0; min-width: 0; height: 40px; }
+.kind-tabs { flex: none; display: flex; gap: 4px; height: 40px; padding: 3px; background: var(--slate); border: 1px solid var(--hair); border-radius: 12px; }
+.kind-tabs button { height: 32px; padding: 0 14px; border: 0; border-radius: 9px; background: none; color: var(--muted); font-weight: 800; font-size: 15px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.kind-tabs button.on { background: var(--primary); color: #fff; }
+.kind-tabs .n { font-size: 12px; border-radius: 99px; padding: 1px 8px; background: rgba(251,191,36,.18); color: var(--amber); }
+.kind-tabs .on .n { background: rgba(255,255,255,.2); color: #fff; }
+.ulegend .tile, .ulegend .tile.all { flex-direction: row; align-items: baseline; gap: 5px; }
+.ulegend .tile b { order: 2; } .ulegend .tile .inc { order: 3; }
+.ulegend .tile span { font-size: 13px; }
+@media (min-width: 761px) { .bar3 { grid-row: 2; } .topbar .bar3 .search { grid-column: auto; grid-row: auto; } }
+@media (max-width: 760px) {
+  .bar3 { grid-row: 3; }
+  .topbar .bar3 .search { height: 40px; }
+  .kind-tabs button { padding: 0 9px; font-size: 14px; gap: 5px; } .kind-tabs .n { padding: 0 6px; }
+  .bar3.searching .kind-tabs { display: none; }
+}
+@media (max-width: 360px) { .ulegend .tile span { font-size: 12px; } .kind-tabs button { padding: 0 7px; font-size: 13px; } }
+/* 團險・其他：清單 */
+.g-tag { font-size: 12px; font-weight: 700; color: #5eead4; background: rgba(20,184,166,.14); border: 1px solid rgba(94,234,212,.45); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.g-tag.fire { color: #fdba74; background: rgba(251,146,60,.13); border-color: rgba(251,146,60,.45); }
+.g-tag.liab { color: #93c5fd; background: rgba(59,130,246,.14); border-color: rgba(147,197,253,.45); }
+.g-tag.misc { color: #cbd5e1; background: rgba(148,163,184,.14); border-color: rgba(203,213,225,.35); }
+.g-sum { font-size: 13px; color: var(--soft); margin-top: 4px; }
+/* 團險・其他：表單 */
+.to-biz { align-self: flex-start; border: 0; background: none; padding: 4px 0; color: #a5b4fc; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.g-body { display: flex; flex-direction: column; gap: 10px; }
+#groupForm > *, .g-body > * { flex-shrink: 0; }
+.kind-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.kind-row button { min-height: 34px; border: 1px solid var(--line2); border-radius: 99px; padding: 0 13px; font-size: 13px; color: var(--soft); background: none; }
+.kind-row button.on { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 700; }
+.kinds { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.kinds .k { display: grid; grid-template-columns: minmax(0, 1fr) 100px 36px; gap: 6px; align-items: center; padding: 7px 4px 7px 8px; border-bottom: 1px solid var(--line); }
+.kinds .k .inp { height: 36px; font-size: 14px; } .kinds .k .inp[type=number] { text-align: right; }
+.kinds .k button { height: 36px; border: 0; background: none; color: var(--muted); }
+.kinds .add { width: 100%; text-align: left; border: 0; background: none; padding: 10px 12px; color: #a5b4fc; font-size: 13px; font-weight: 700; }
+.kinds .tot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; background: rgba(5,150,105,.14); color: #a7f3d0; font-size: 13px; border-top: 1px solid var(--line); }
+.kinds .tot b { font-size: 15px; color: #fff; white-space: nowrap; }
+.kinds .tot.bad { background: rgba(251,146,60,.14); color: #fed7aa; }
+.g-thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.safe { border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.6; color: #a7f3d0; background: rgba(5,150,105,.14); }
+/* PDF 選頁 */
+.pgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px; }
+.pgs ~ .modal-acts { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 10px 20px 16px; background: var(--card); z-index: 6; }
+@media (max-width: 760px) { .pgs ~ .modal-acts { bottom: calc(-24px - var(--sab)); margin-bottom: calc(-24px - var(--sab)); padding-bottom: calc(20px + var(--sab)); } }
+.pg { position: relative; min-height: 96px; padding: 0; border-radius: 8px; background: #fff; border: 2px solid transparent; opacity: .45; overflow: hidden; }
+.pg canvas { display: block; width: 100%; height: auto; }
+.pg.on { opacity: 1; border-color: #818cf8; }
+.pg em { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(15,23,42,.85); color: #fff; font-style: normal; font-size: 11px; text-align: center; padding: 2px; }
+.pg s { display: none; position: absolute; right: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; background: var(--primary); color: #fff; text-decoration: none; font-size: 12px; font-weight: 800; place-items: center; }
+.pg.on s { display: grid; }
