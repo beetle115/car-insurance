@@ -7,13 +7,12 @@
 
 const BIZ_TAGS = { group: "", fire: " fire", liability: " liab", misc: " misc" };
 function bizTag(r) { return `<span class="g-tag${BIZ_TAGS[r.policyKind] || ""}">${bizName(r)}</span>`; }
-function bizOn() { return BIZ_TEAMS.includes(S.team); }
 function tabRecords(biz) { return S.records.filter(r => isBiz(r) === !!biz); }
 function subOf(r) { return isBiz(r) ? (r.taxId ? "統編 " + r.taxId : bizName(r)) : (r.plateNumber || ""); }
 
 // ---------- 分頁切換 ----------
 function setTab(biz) {
-  biz = !!biz && bizOn();
+  biz = !!biz;
   if (biz === !!S.biz) return;
   S.biz = biz; S.tile = ""; S.veh = ""; S.pros = false; S.only = false; S.bk = ""; S.search = ""; $("searchInput").value = "";
   render();
@@ -21,15 +20,13 @@ function setTab(biz) {
   if (FORM.mode === "manual" && !FORM.dirty && !GF.editId && !GF.dirty) showForm(biz);
 }
 function renderTabs(counts) {
-  const on = bizOn();
-  if (!on) S.biz = false;
-  $("kindTabs").classList.toggle("hidden", !on);
+  $("kindTabs").classList.remove("hidden");
   document.querySelectorAll("#kindTabs [data-kt]").forEach(b => {
     const biz = b.dataset.kt === "biz", n = biz ? counts.biz : counts.car;
     b.classList.toggle("on", biz === !!S.biz); b.setAttribute("aria-pressed", biz === !!S.biz);
     b.querySelector(".n").textContent = n; b.querySelector(".n").classList.toggle("hidden", !n);
   });
-  $("searchInput").placeholder = isMobile() && on ? "搜尋" : S.biz ? "搜尋公司名稱、統編、聯絡人" : "搜尋車牌、姓名、公司、備註（按 / 快速搜尋）";
+  $("searchInput").placeholder = isMobile() ? "搜尋" : S.biz ? "搜尋公司名稱、統編、聯絡人" : "搜尋車牌、姓名、公司、備註（按 / 快速搜尋）";
   document.querySelectorAll(".list-bar .car-only").forEach(e => e.classList.toggle("hidden", !!S.biz));
   document.querySelectorAll(".list-bar [data-bk]").forEach(e => {
     const n = tabRecords(true).filter(r => r.policyKind === e.dataset.bk).length;
@@ -344,7 +341,7 @@ function pickPdfPages(doc) {
     const sel = new Set(Array.from({ length: Math.min(3, n) }, (_, i) => i + 1));
     const L = openLayer("modal", `${head("選要建檔的頁", `<span id="pgSub"></span>`)}
       <div class="pgs">${Array.from({ length: n }, (_, i) => `<button type="button" class="pg" data-p="${i + 1}"><s>✓</s><em>第 ${i + 1} 頁</em></button>`).join("")}</div>
-      <div class="safe">只有打勾的頁會送去辨識和存檔。${bizOn() ? "團險選要保書就好，員工名冊有身分證字號，請不要勾。" : ""}</div>
+      <div class="safe">只有打勾的頁會送去辨識和存檔。團險選要保書就好，員工名冊有身分證字號，請不要勾。</div>
       <div class="modal-acts"><button type="button" class="btn2" data-close>取消</button><button type="button" class="btn" id="pgOk"></button></div>`, () => res([]));
     if ($("build").classList.contains("sheet")) { L.ov.classList.add("over-sheet"); L.el.classList.add("over-sheet"); }
     const draw = () => {
