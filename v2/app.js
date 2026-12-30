@@ -298,6 +298,12 @@ function paidBtn(r, attr) {
   return isPaid(r) ? `<button type="button" class="btn btn-sm btn-green" ${attr}="renew" aria-pressed="true">✓ 已繳費</button>`
     : `<button type="button" class="btn2 btn-sm btn-unpaid" ${attr}="renew" aria-pressed="false">已繳費</button>`;
 }
+// 已繳費而且強制險也沒有要先處理的
+function isPaidDone(r, today) { return isPaid(r) && !!dueDate(r) && compFirst(r, today) === null; }
+// 清單順序：還沒繳的在前、已繳費的往後，各自照起保日（含年份）由近到遠
+function byDueUnpaidFirst(today) {
+  return (a, b) => isPaidDone(a, today) - isPaidDone(b, today) || dueDate(a).localeCompare(dueDate(b));
+}
 function renderList() {
   const box = $("list");
   if (!S.user) { box.innerHTML = '<div class="empty">請先登入</div>'; return; }
@@ -310,7 +316,7 @@ function renderList() {
     list.forEach(r => { if (!dueDate(r)) { noPol.push(r); return; } const d = policyEnd(r); const m = parseInt(d.split("-")[1], 10); (groups[m] || groups[1]).push(r); });
     for (let k = 0; k < 12; k++) {
       const m = ((new Date().getMonth()) + k) % 12 + 1;   // 從這個月開始排
-      const g = groups[m].sort((a, b) => policyEnd(a).slice(5).localeCompare(policyEnd(b).slice(5)));
+      const g = groups[m].sort(byDueUnpaidFirst(today));
       if (!g.length && S.search) continue;
       const open = S.openMonths.has(m);
       const inc = Math.round(g.reduce((t, r) => t + recordFee(r), 0) * S.rate / 100);
@@ -325,8 +331,8 @@ function renderList() {
   } else {
     const order = [["overdue", "已過起保日未繳"], ["week", "這週要處理（7 天內）"], ["month", "30 天內"], ["later", "之後"], ["lost", "過起保日超過 60 天（可能已沒續保）"], ["paid", "已繳費"], ["nodate", "未投保車險（只有個資）"]];
     const groups = {}; order.forEach(([k]) => groups[k] = []);
-    list.forEach(r => groups[isPaid(r) && dueDate(r) && compFirst(r, today) === null ? "paid" : urgencyGroup(daysLeft(r, today))].push(r));
-    groups.paid.sort((a, b) => dueDate(b).localeCompare(dueDate(a)));
+    list.forEach(r => groups[isPaidDone(r, today) ? "paid" : urgencyGroup(daysLeft(r, today))].push(r));
+    groups.paid.sort(byDueUnpaidFirst(today));
     groups.overdue.sort((a, b) => daysLeft(a, today) - daysLeft(b, today));
     ["week", "month", "later"].forEach(k => groups[k].sort((a, b) => daysLeft(a, today) - daysLeft(b, today)));
     groups.lost.sort((a, b) => daysLeft(b, today) - daysLeft(a, today));
