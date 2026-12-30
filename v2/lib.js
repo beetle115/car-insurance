@@ -248,10 +248,15 @@ const HOME_NAME = "家庭責任險";
 // 單強：只有強制險、沒有任意險。startDate／endDate 跟強制險日期存成一樣，倒數、依月份、繳費就照常
 function isCompOnly(r) { return !!r && !!r.compOnly && !isHome(r); }
 const COMP_NAME = "強制險";
-function samePolicy(a, b) { const p = normPlate(a.plateNumber); return !!p && p === normPlate(b.plateNumber) && isHome(a) === isHome(b); }
+// 團險・其他：沒有車牌的一年一約保單，自己一個分頁（邏輯在 group.js）；先開給甲霖和助理（2026-12-30）
+const BIZ_KINDS = { group: "團險", fire: "火險", liability: "公共責任", misc: "其他" };
+const BIZ_TEAMS = ["beetle"];
+function isBiz(r) { return !!r && Object.prototype.hasOwnProperty.call(BIZ_KINDS, r.policyKind || ""); }
+function bizName(r) { return BIZ_KINDS[r.policyKind] || ""; }
+function samePolicy(a, b) { const p = normPlate(a.plateNumber); return !!p && p === normPlate(b.plateNumber) && isHome(a) === isHome(b) && !isBiz(a) && !isBiz(b); }
 function isCar(r) { return (r.vehicleType || "").includes("汽"); }
 function compState(r) {
-  if (isHome(r)) return { has: true, aligned: true, compStart: "" };   // 家庭責任險跟強制險無關：不提醒未含強、未切齊
+  if (isHome(r) || isBiz(r)) return { has: true, aligned: true, compStart: "" };   // 家庭責任險跟強制險無關：不提醒未含強、未切齊
   const has = r.hasCompulsory !== undefined ? !!r.hasCompulsory : !r.uncompulsory;
   // 「含強制險」＝強制險是不是在我這裡買的；「切齊」＝強制險日期有沒有跟任意險切齊。兩個各自獨立
   // 舊資料（沒有 compIndep）在「未含強」時切齊被強制關掉，那個值沒有意義，當作切齊
@@ -273,7 +278,7 @@ function compFromAi(p) {
 
 function findMatchedRecord(records, plate, name, home) {
   if (!plate && !name) return null;
-  records = records.filter(r => isHome(r) === !!home);
+  records = records.filter(r => !isBiz(r) && isHome(r) === !!home);
   const cp = normPlate(plate), numOnly = cp.replace(/[^0-9]/g, "");
   let hit = records.find(r => normPlate(r.plateNumber) === cp && cp);
   if (hit) return hit;
@@ -399,7 +404,19 @@ function fillNoticeTpl(tpl, r, lang) {
   if (w) { const cut = t.lastIndexOf("\n"); t = cut > 0 ? t.slice(0, cut) + "\n" + w + t.slice(cut) : t + "\n" + w; }
   return t;
 }
+// 團險・其他：對公司窗口說話，不提車牌、強制險，也不套車險的通知樣式
+function buildBizNotice(r) {
+  const p = (dueDate(r) || "").split("-"), date = p.length === 3 ? `${parseInt(p[1], 10)}月${parseInt(p[2], 10)}日` : "", fee = recordFee(r);
+  const items = (r.items || []).map(x => x.name).filter(Boolean), kind = r.policyKind === "misc" ? (items[0] || "保險") : r.policyKind === "liability" ? "公共責任險" : bizName(r);
+  return `${r.contactName ? r.contactName + " " : ""}您好🌸\n` +
+    `【${r.clientName || ""}】的${kind}（${r.company || "產險"}）即將於 ${date} 到期囉！\n` +
+    (items.length > 1 ? `📋 投保險種：${items.join("、")}\n` : "") +
+    (fee ? `💰 續保保費：約 NT$${fee.toLocaleString()}\n` : "") +
+    (r.policyKind === "group" ? `👥 目前投保 ${r.headcount ? r.headcount + " 人" : "人數"}，如果員工有異動請先跟我說\n` : "") +
+    `有問題隨時找我，繳完幫我拍收據喔 😊`;
+}
 function buildNotice(r, lang, tpl) {
+  if (isBiz(r)) return buildBizNotice(r);
   if (tpl) return fillNoticeTpl(tpl, r, lang);
   const dateStr = r.startDate || r.expiryDate || "";
   const due = dueDate(r) || dateStr;
@@ -470,7 +487,7 @@ async function compressImage(file, maxDim, quality) { return drawJpeg(await load
 // ---------- Gemini：不思考、JSON 輸出、串流（先讀到的先顯示） ----------
 async function geminiCall(apiKey, prompt, b64, maxTokens, onText) {
   const body = {
-    contents: [{ parts: [{ text: prompt }].concat(b64 ? [{ inline_data: { mime_type: "image/jpeg", data: b64.split(",")[1] } }] : []) }],
+    contents: [{ parts: [{ text: prompt }].concat([].concat(b64 || []).map(b => ({ inline_data: { mime_type: "image/jpeg", data: b.split(",")[1] } }))) }],
     generationConfig: { temperature: 0, maxOutputTokens: maxTokens, responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "minimal" } }
   };
   const base = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}`;
@@ -675,6 +692,13 @@ function planImport(text, records) {
     });
   });
   return out;
+}
+// 團險・其他匯出（只供查看，不能匯入）
+function exportBizCsv(records) {
+  const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+  let csv = "\uFEFF類型,公司名稱,統一編號,聯絡人,聯絡電話,承保公司,投保人數,起保日,到期日,總保費,險種,備註\n";
+  records.forEach(r => { csv += [bizName(r), r.clientName, r.taxId, r.contactName, r.contactPhone, r.company, r.headcount || "", dueDate(r), policyEnd(r), recordFee(r) || "", (r.items || []).map(x => `${x.name}${x.fee ? " " + x.fee : ""}`).join("；"), r.note || ""].map(q).join(",") + "\n"; });
+  return csv;
 }
 function exportCsv(records) {
   const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;

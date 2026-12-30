@@ -118,6 +118,9 @@ export function daysLeft(r, today) {
   return c !== null && c < n ? c : n;
 }
 // 家庭責任險（掛在車牌下、自己一張單）
+// 團險・其他（沒有車牌，用公司名稱）：與 v2/lib.js BIZ_KINDS 同一份
+const BIZ_KINDS = { group: "團險", fire: "火險", liability: "公共責任險", misc: "保單" };
+export function bizName(r) { return (r && BIZ_KINDS[r.policyKind]) || ""; }
 export function isHome(r) { return !!r && r.policyKind === "home"; }
 export function remindOf(r) { return Array.isArray(r.remind) && r.remind.length ? r.remind : [1]; }
 export function compText(n) { return n === 0 ? "強制險今天到期" : n < 0 ? `強制險已過期 ${-n} 天` : `強制險 ${n} 天後到期`; }

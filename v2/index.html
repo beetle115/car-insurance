@@ -13,7 +13,7 @@
 <link rel="icon" href="/v2/icon-192.png">
 <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
 <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
-<link rel="stylesheet" href="/v2/app.css?v=19">
+<link rel="stylesheet" href="/v2/app.css?v=20">
 </head>
 <body>
 <div class="wrap" id="app">
@@ -25,8 +25,11 @@
     <h1 class="today-line" id="todayLine">今天要處理 0 件</h1>
   </div>
   <select id="teamSelect" class="team-sel hidden" aria-label="切換客戶群"></select>
+  <div class="bar3" id="bar3">
+  <div class="kind-tabs hidden" id="kindTabs"><button type="button" data-kt="car" class="on">車險 <span class="n hidden">0</span></button><button type="button" data-kt="biz">團險・其他 <span class="n hidden">0</span></button></div>
   <label class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input type="search" id="searchInput" placeholder="搜尋車牌、姓名、公司、備註（按 / 快速搜尋）" aria-label="搜尋" autocomplete="off"></label>
+  </div>
   <button type="button" class="icon-btn" id="alertsBtn" aria-label="提醒中心">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>
     <span class="badge hidden" id="alertsBadge">0</span></button>
@@ -40,10 +43,10 @@
     <div class="ai-head"><b>AI 拍照建檔</b><span id="aiStat">讀完直接帶入下方表單，可一次選多張</span></div>
     <div class="drop" id="dropZone">
       <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#e0e7ff" stroke-width="1.6" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
-      <div>把保單照片拖進來、貼上（Ctrl+V），或</div>
+      <div>把保單照片或 PDF 拖進來、貼上，或</div>
       <div class="row" style="flex-wrap:wrap;justify-content:center">
         <button type="button" class="btn" id="aiCameraBtn">拍照</button>
-        <button type="button" class="btn2" id="aiAlbumBtn">從相簿選（同一位客戶可多頁）</button>
+        <button type="button" class="btn2" id="aiAlbumBtn">選照片或 PDF（同一位客戶可多頁）</button>
       </div>
     </div>
     <div class="queue hidden" id="aiQueue"></div>
@@ -55,6 +58,7 @@
       <div class="seg hidden" id="modeSeg"><button type="button" data-mode="new">新客戶</button><button type="button" data-mode="old">舊客戶續保</button></div>
     </div>
     <div class="hint hidden" id="formHint"></div>
+    <button type="button" class="to-biz hidden" id="fToBiz">這張不是車險？改放「團險・其他」</button>
     <div class="pros-row"><label class="tog"><input type="checkbox" id="fProspect"><span class="track"></span>潛在客戶</label><label class="tog" id="fHomeRow"><input type="checkbox" id="fHome"><span class="track"></span>家庭責任險</label><span class="muted" id="prosHint">還沒給我做、時間到了要追蹤的客人。車牌、起保日可以先空著</span></div>
     <div class="g2">
       <label class="field" data-f="clientName"><span>姓名 *</span><input class="inp" id="fName" required></label>
@@ -101,16 +105,48 @@
       <button type="submit" class="btn" id="formSaveBtn">儲存（Enter）</button>
     </div>
   </form>
+
+  <!-- 團險・其他（沒有車牌的一年一約保單） -->
+  <form class="card form-card hidden" id="groupForm" autocomplete="off" novalidate>
+    <div class="form-head">
+      <div class="row"><button type="button" class="x-btn mob-only" id="gClose" aria-label="關閉">‹</button><b id="gTitle">手動輸入</b><span class="g-tag" id="gTag">團險</span></div>
+      <div class="seg hidden" id="gSeg"><button type="button" data-mode="new">新客戶</button><button type="button" data-mode="old">舊客戶續保</button></div>
+    </div>
+    <div class="hint hidden" id="gHint"></div>
+    <div class="g-body" id="gBody">
+      <div class="field"><span id="gKindLbl">這張是什麼</span><div class="kind-row" id="gKinds"></div></div>
+      <div class="g2">
+        <label class="field span2"><span>公司名稱 *</span><input class="inp" id="gName"></label>
+        <label class="field"><span>統一編號</span><input class="inp mono" id="gTax" inputmode="numeric" maxlength="10"></label>
+        <label class="field" id="gCountWrap"><span>投保人數</span><input class="inp" type="number" inputmode="numeric" id="gCount"></label>
+        <label class="field"><span>聯絡人</span><input class="inp" id="gContact"></label>
+        <label class="field"><span>聯絡電話</span><input class="inp" id="gPhone" type="tel"></label>
+        <label class="field span2"><span>保險公司</span><input class="inp" id="gCompany" placeholder="富邦、新光…" list="coList"></label>
+        <label class="field"><span>起保日 *</span><input class="inp" type="date" id="gStart"></label>
+        <label class="field"><span>到期日</span><input class="inp" type="date" id="gEnd"></label>
+      </div>
+      <div class="field"><span>險種和保費</span>
+        <div class="kinds"><div id="gItems"></div><button type="button" class="add" id="gAdd">＋ 加險種</button><div class="tot" id="gTotal"></div></div>
+        <datalist id="gItemList"><option value="雇主補償契約責任險"><option value="雇主意外責任險"><option value="團體傷害險"><option value="團體醫療險"><option value="商業火險"><option value="住宅火險"><option value="公共意外責任險"><option value="產品責任險"></datalist>
+      </div>
+      <div class="hidden" id="gPages"></div>
+      <label class="field"><span>備註</span><input class="inp" id="gNote" placeholder="選填"></label>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn2" id="gCancel">清空</button>
+      <button type="submit" class="btn" id="gSave">建立團險</button>
+    </div>
+  </form>
 </div>
 
 <!-- 急迫度：一條比例色條＋數字，點一下篩選 -->
 <section class="ubar" aria-label="急迫度">
   <div class="utrack" id="uTrack"><i class="u-red"></i><i class="u-amber"></i><i class="u-indigo"></i><i class="u-rest"></i></div>
   <div class="ulegend">
-    <button type="button" class="tile" data-filter="overdue"><b class="num c-red" id="kOverdue">0</b><span>過起保日未繳</span></button>
-    <button type="button" class="tile" data-filter="week"><b class="num c-amber" id="kWeek">0</b><span>7 天內起保</span></button>
-    <button type="button" class="tile" data-filter="month30"><b class="num c-indigo" id="kMonth">0</b><span>30 天內起保</span></button>
-    <div class="tile all"><b class="num" id="kTotal">0</b><span>全部客戶<span class="inc"> · 推估 <span id="kIncome">NT$ 0</span>（<span id="kRate">15</span>%）</span></span></div>
+    <button type="button" class="tile" data-filter="overdue"><b class="num c-red" id="kOverdue">0</b><span>過起保</span></button>
+    <button type="button" class="tile" data-filter="week"><b class="num c-amber" id="kWeek">0</b><span>7 天內</span></button>
+    <button type="button" class="tile" data-filter="month30"><b class="num c-indigo" id="kMonth">0</b><span>30 天內</span></button>
+    <div class="tile all"><b class="num" id="kTotal">0</b><span>全部客戶</span><span class="inc">· 推估 <span id="kIncome">NT$ 0</span>（<span id="kRate">15</span>%）</span></div>
   </div>
 </section>
 
@@ -120,10 +156,14 @@
   <div class="list-bar">
     <button type="button" class="pill on" data-view="urgency">依急迫度</button>
     <button type="button" class="pill" data-view="month">依月份</button>
-    <button type="button" class="pill" data-veh="moto">機車</button>
-    <button type="button" class="pill" data-veh="car">汽車</button>
-    <button type="button" class="pill pros-pill" id="prosPill">潛在客戶 <span id="prosN">0</span></button>
-    <button type="button" class="pill pros-pill" id="onlyPill" title="只有強制險的客戶">單強 <span id="onlyN">0</span></button>
+    <button type="button" class="pill car-only" data-veh="moto">機車</button>
+    <button type="button" class="pill car-only" data-veh="car">汽車</button>
+    <button type="button" class="pill pros-pill car-only" id="prosPill">潛在客戶 <span id="prosN">0</span></button>
+    <button type="button" class="pill pros-pill car-only" id="onlyPill" title="只有強制險的客戶">單強 <span id="onlyN">0</span></button>
+    <button type="button" class="pill hidden" data-bk="group">團險 <span>0</span></button>
+    <button type="button" class="pill hidden" data-bk="fire">火險 <span>0</span></button>
+    <button type="button" class="pill hidden" data-bk="liability">公共責任 <span>0</span></button>
+    <button type="button" class="pill hidden" data-bk="misc">其他 <span>0</span></button>
     <span style="flex:1"></span>
     <span class="muted desk-only" style="font-size:13px" id="filterNote"></span>
   </div>
@@ -137,7 +177,7 @@
 </div>
 
 <input type="file" id="camInput" accept="image/*" capture="environment" class="hidden">
-<input type="file" id="albumInput" accept="image/*" multiple class="hidden">
+<input type="file" id="albumInput" accept="image/*,application/pdf" multiple class="hidden">
 <input type="file" id="photoInput" accept="image/*" multiple class="hidden">
 <input type="file" id="profCamInput" accept="image/*" capture="environment" class="hidden">
 <input type="file" id="profAlbumInput" accept="image/*" multiple class="hidden">
@@ -159,10 +199,11 @@
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
-<script src="/v2/lib.js?v=12"></script>
+<script src="/v2/lib.js?v=13"></script>
 <script src="/v2/pay.js?v=7"></script>
 <script src="/ui-switch.js?v=5"></script>
-<script src="/v2/app.js?v=32"></script>
+<script src="/v2/group.js?v=1"></script>
+<script src="/v2/app.js?v=33"></script>
 <script src="/v2/partners.js?v=1"></script>
 <script src="/v2/tour.js?v=3"></script>
 <script src="/v2/news.js?v=2"></script>
